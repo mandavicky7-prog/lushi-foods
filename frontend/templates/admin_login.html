@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Connexion admin — Lushi Foods{% endblock %}
+{% block content %}
+    <p class="eyebrow"><span class="eyebrow-mark">//</span> Administration</p>
+    <h1>Espace admin</h1>
+    <p class="muted">Réservé à Lushi Foods : restaurants, abonnements et paiements directs.</p>
+    <form method="post" class="form" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if request.args.get('next') or form.get('next') %}
+            <input type="hidden" name="next" value="{{ request.args.get('next') or form.get('next') }}">
+        {% endif %}
+        <label>
+            Email admin *
+            <input type="email" name="email" value="{{ form.get('email', '') }}" required>
+        </label>
+        <label>
+            Mot de passe *
+            <input type="password" name="password" required>
+        </label>
+        <button class="btn primary" type="submit">Se connecter</button>
+    </form>
+    <p class="muted">Les comptes admin sont créés avec <code>scripts/creer_admin.py</code>.</p>
+{% endblock %}

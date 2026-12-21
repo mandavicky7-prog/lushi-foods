@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Erreur {{ code }} — Lushi Foods{% endblock %}
+{% block content %}
+    <div class="card error-page">
+        <h1>{{ code }}</h1>
+        <p class="muted">{{ message }}</p>
+        <p class="row">
+            <a class="btn primary" href="{{ url_for('index') }}">← Retour à l'accueil</a>
+            {% if code == 404 %}<a class="btn" href="{{ url_for('restaurants') }}">Voir les restaurants</a>{% endif %}
+        </p>
+    </div>
+{% endblock %}

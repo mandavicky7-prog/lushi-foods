@@ -1,0 +1,115 @@
+{% extends "admin_base.html" %}
+{% block title %}Calendrier — Administration Lushi Foods{% endblock %}
+{% block content %}
+<div class="admin-head">
+    <div>
+        <p class="admin-eyebrow">// Calendrier</p>
+        <h1>Échéances et blocages</h1>
+        <p class="admin-muted admin-small">Vue mensuelle côté serveur : échéances, jours de retard (grâce) et blocages prévus.</p>
+    </div>
+    <nav class="admin-month-nav" aria-label="Navigation par mois">
+        <a class="admin-btn" href="{{ url_for('admin_calendar', month=prev_month) }}">← Mois précédent</a>
+        <strong>{{ month_label }}</strong>
+        <a class="admin-btn" href="{{ url_for('admin_calendar', month=next_month) }}">Mois suivant →</a>
+        <a class="admin-btn" href="{{ url_for('admin_calendar') }}">Aujourd'hui</a>
+    </nav>
+</div>
+
+<section class="admin-panel" aria-labelledby="cal-title">
+    <div class="admin-panel-head">
+        <h2 id="cal-title">{{ month_label }}</h2>
+        <div class="cal-legend" aria-hidden="true">
+            <span><i class="cal-dot"></i> Échéance</span>
+            <span><i class="cal-dot retard"></i> Retard (grâce)</span>
+            <span><i class="cal-dot blocage"></i> Blocage prévu</span>
+        </div>
+    </div>
+    <div class="cal-grid" role="grid" aria-label="Calendrier des abonnements {{ month_label }}">
+        {% for label in ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'] %}
+            <div class="cal-weekday" role="columnheader">{{ label }}</div>
+        {% endfor %}
+        {% for cell in cells %}
+            <a class="cal-cell {{ 'is-outside' if not cell.in_month else '' }} {{ 'is-today' if cell.is_today else '' }} {{ 'is-selected' if selected_day == cell.date else '' }}"
+               role="gridcell"
+               href="{{ url_for('admin_calendar', month=cell.date.strftime('%Y-%m'), day=cell.date.isoformat()) }}#jour"
+               aria-label="{{ cell.date.isoformat() }} : {{ cell.events | length }} événement(s)">
+                <span class="cal-daynum">{{ cell.date.day }}</span>
+                {% for event in cell.events[:4] %}
+                    <span class="cal-event {{ event.row_kind }}">
+                        {{ event.row.owner.name or event.row.owner.email }}
+                        <span class="admin-muted">{{ 'échéance' if event.row_kind == 'echeance' else ('retard' if event.row_kind == 'retard' else 'blocage') }}</span>
+                    </span>
+                {% endfor %}
+                {% if cell.events | length > 4 %}
+                    <span class="cal-event">+{{ cell.events | length - 4 }} autre(s)</span>
+                {% endif %}
+            </a>
+        {% endfor %}
+    </div>
+</section>
+
+<div class="admin-grid-2" id="jour" style="margin-top:1rem">
+    <section class="admin-panel" aria-labelledby="day-title">
+        <p class="admin-eyebrow">// Jour sélectionné</p>
+        <h2 id="day-title">{{ selected_day.isoformat() if selected_day else 'Aucun jour sélectionné' }}</h2>
+        {% if selected_rows %}
+            <ul class="admin-list">
+                {% for row in selected_rows %}
+                    <li>
+                        <div>
+                            <strong>{{ row.owner.name or '—' }}</strong>
+                            <span class="admin-muted admin-small">· {{ row.owner.email }}</span>
+                            <br>
+                            <span class="admin-small">
+                                {{ row.restaurants | join(', ') if row.restaurants else '—' }} ·
+                                {{ row.plan.name if row.plan else row.plan_code }} ·
+                                <span class="admin-badge state-{{ row.state }}">{{ row.state_label }}</span>
+                                {% if row.period_end %}· échéance {{ row.period_end.isoformat() }}{% endif %}
+                            </span>
+                        </div>
+                        <div class="actions">
+                            <a class="admin-btn" href="{{ url_for('admin_subscriptions', owner=row.owner.id) }}#owner-{{ row.owner.id }}">Gérer</a>
+                            {% if row.owner.phone %}
+                                <span class="admin-small">{{ mask_phone(row.owner.phone) }}</span>
+                            {% endif %}
+                            <a class="admin-btn" href="mailto:{{ row.owner.email }}">Relancer</a>
+                        </div>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="admin-muted">Aucun événement d'abonnement ce jour.</p>
+        {% endif %}
+    </section>
+
+    <section class="admin-panel" aria-labelledby="relance-title">
+        <p class="admin-eyebrow">// À relancer</p>
+        <h2 id="relance-title">Propriétaires à relancer ({{ to_relaunch | length }})</h2>
+        {% if to_relaunch %}
+            <ul class="admin-list">
+                {% for row in to_relaunch %}
+                    <li>
+                        <div>
+                            <strong>{{ row.owner.name or '—' }}</strong>
+                            <span class="admin-muted admin-small">· {{ row.owner.email }}</span>
+                            {% if row.owner.phone %}<span class="admin-small">· {{ mask_phone(row.owner.phone) }}</span>{% endif %}
+                            <br>
+                            <span class="admin-small">
+                                {{ row.restaurants | join(', ') if row.restaurants else '—' }} ·
+                                <span class="admin-badge state-{{ row.state }}">{{ row.state_label }}</span>
+                                {% if row.period_end %}· échéance {{ row.period_end.isoformat() }}{% endif %}
+                                {% if row.block_date %}· blocage le {{ row.block_date.isoformat() }}{% endif %}
+                            </span>
+                        </div>
+                        <div class="actions">
+                            <a class="admin-btn" href="{{ url_for('admin_subscriptions', owner=row.owner.id) }}#owner-{{ row.owner.id }}">Gérer</a>
+                        </div>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="admin-muted">Aucun propriétaire à relancer.</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Créer mon restaurant — Lushi Foods{% endblock %}
+{% block content %}
+    <h1>Créer mon restaurant</h1>
+    {% if limit_reached %}
+        <div class="flash error limit-banner" role="alert">
+            <strong>Limite de restaurants atteinte :</strong>
+            votre formule {{ plan.name if plan else 'Standard' }} permet au maximum
+            {{ max_restaurants }} restaurant(s). Passez à Business pour en créer davantage.
+            <p style="margin-top:0.6rem">
+                <a class="btn primary" href="{{ url_for('subscribe', plan='business') }}">Passer à Business</a>
+            </p>
+        </div>
+        <p class="muted"><a href="{{ url_for('owner_dashboard') }}">← Retour à mon espace</a></p>
+    {% else %}
+    <p class="muted">
+        Formule <strong>{{ plan.name if plan else 'Standard' }}</strong> :
+        {{ restaurant_count }} / {{ max_restaurants if max_restaurants is not none else '∞' }} restaurant(s) utilisé(s).
+        L'abonnement se règle par Airtel Money ; les clients qui commandent sont gratuits.
+        Pour créer votre restaurant, nous avons besoin de :
+    </p>
+
+    <form method="post" class="form" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>
+            Nom de votre restaurant *
+            <input type="text" name="name" value="{{ form.get('name', '') }}" required>
+        </label>
+
+        <label>
+            Adresse du restaurant *
+            <input type="text" name="address" value="{{ form.get('address', '') }}" required>
+        </label>
+
+        <label>
+            Votre nom (propriétaire)
+            <input type="text" name="owner_name" value="{{ form.get('owner_name', '') }}">
+        </label>
+
+        <label>
+            Votre numéro de téléphone (propriétaire) *
+            <input type="tel" name="owner_phone" value="{{ form.get('owner_phone', '') }}"
+                   placeholder="+243 812 345 678" required>
+            <small>La facture sera aussi envoyée à ce numéro.</small>
+        </label>
+
+        <fieldset class="customer">
+            <legend>Position sur la carte (optionnel)</legend>
+            <p class="muted">Si votre restaurant a déjà une adresse Google Maps, collez son lien.
+                Sinon, activez la localisation pour créer sa position. Vous pourrez aussi le
+                faire plus tard depuis la page carte de votre restaurant.</p>
+            <label>Adresse Google Maps
+                <input type="text" name="maps_address"
+                       placeholder="https://maps.app.goo.gl/… ou -4.327580, 15.313570">
+            </label>
+            <label>Latitude
+                <input type="number" step="any" min="-90" max="90" name="latitude" id="loc-lat"
+                       value="{{ form.get('latitude', '') }}" placeholder="-4.327580">
+            </label>
+            <label>Longitude
+                <input type="number" step="any" min="-180" max="180" name="longitude" id="loc-lng"
+                       value="{{ form.get('longitude', '') }}" placeholder="15.313570">
+            </label>
+            <button class="btn" type="button" id="geo-btn">Utiliser ma position actuelle</button>
+            <p class="muted" id="geo-msg" hidden></p>
+        </fieldset>
+
+        <button class="btn primary" type="submit">Créer mon restaurant</button>
+    </form>
+    {% endif %}
+    <p class="muted"><a href="{{ url_for('index') }}">← Retour</a></p>
+    <script src="{{ url_for('static', filename='location.js') }}" defer></script>
+{% endblock %}

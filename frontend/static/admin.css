@@ -1,0 +1,431 @@
+/* =========================================================================
+   Espace administrateur : sobre, lisible, accessible (clair + sombre).
+   Reutilise les variables --p-* definies dans home.css.
+   ========================================================================= */
+
+.admin-body {
+    margin: 0;
+    background: var(--p-bg);
+    color: var(--p-text);
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+}
+
+.admin-topbar {
+    display: flex;
+    align-items: center;
+    gap: 1rem 1.5rem;
+    flex-wrap: wrap;
+    padding: 0.85rem 1.25rem;
+    background: var(--p-surface);
+    border-bottom: 1px solid var(--p-border);
+}
+
+.admin-brand {
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    font-size: 0.82rem;
+    color: var(--p-text);
+    text-decoration: none;
+}
+.admin-brand span {
+    color: var(--p-accent-ink);
+    border: 1px solid var(--p-border);
+    padding: 0.1rem 0.4rem;
+    margin-left: 0.35rem;
+    font-size: 0.68rem;
+}
+
+.admin-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    flex: 1;
+}
+.admin-nav a {
+    color: var(--p-muted);
+    text-decoration: none;
+    padding: 0.4rem 0.65rem;
+    border: 1px solid transparent;
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+.admin-nav a:hover { color: var(--p-text); border-color: var(--p-border); }
+.admin-nav a.is-active {
+    color: var(--p-text);
+    border-color: var(--p-accent);
+    background: rgba(255, 77, 28, 0.12);
+}
+.admin-nav a:focus-visible,
+.admin-brand:focus-visible,
+.admin-body a:focus-visible,
+.admin-body button:focus-visible,
+.admin-body input:focus-visible,
+.admin-body select:focus-visible,
+.admin-body textarea:focus-visible,
+.admin-body summary:focus-visible {
+    outline: 2px solid var(--p-accent-ink);
+    outline-offset: 2px;
+}
+
+.admin-user {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--p-muted);
+    font-size: 0.82rem;
+}
+.admin-user form { margin: 0; }
+
+.admin-main {
+    max-width: 1240px;
+    margin: 1.5rem auto 3rem;
+    padding: 0 1rem;
+}
+.admin-main h1, .admin-main h2, .admin-main h3 {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 0 0 0.4rem;
+}
+.admin-main h1 { font-size: 2rem; }
+.admin-main h2 { font-size: 1.45rem; }
+.admin-main h3 { font-size: 1.15rem; }
+
+.admin-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+.admin-eyebrow {
+    margin: 0 0 0.3rem;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--p-muted);
+}
+.admin-muted { color: var(--p-muted); }
+.admin-small { font-size: 0.82rem; }
+
+.admin-panel {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    padding: 1rem 1.1rem;
+    margin-bottom: 1rem;
+}
+.admin-panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.6rem;
+}
+
+.admin-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+.admin-stat {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    padding: 0.9rem 1rem;
+}
+.admin-stat .label {
+    margin: 0 0 0.25rem;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--p-muted);
+}
+.admin-stat .value {
+    margin: 0;
+    font-family: "Cormorant Garamond", Georgia, serif;
+    font-size: 1.85rem;
+    font-weight: 600;
+    line-height: 1.1;
+}
+.admin-stat .sub { margin: 0.2rem 0 0; font-size: 0.8rem; color: var(--p-muted); }
+
+.admin-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 1rem;
+}
+
+.admin-table-wrap { overflow-x: auto; }
+.admin-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+.admin-table th, .admin-table td {
+    padding: 0.55rem 0.6rem;
+    border-bottom: 1px solid var(--p-border);
+    text-align: left;
+    vertical-align: top;
+}
+.admin-table thead th {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--p-muted);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.admin-table tbody tr:hover td { background: rgba(255, 77, 28, 0.05); }
+.admin-table .num { text-align: right; white-space: nowrap; }
+
+.admin-badge {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border: 1px solid var(--p-border);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.state-active { color: #86efac; border-color: #1f6f3f; background: rgba(22, 163, 74, 0.12); }
+.state-renewal_due { color: #fde68a; border-color: #7a5c12; background: rgba(234, 179, 8, 0.12); }
+.state-late { color: #fdba74; border-color: #8a4b12; background: rgba(249, 115, 22, 0.12); }
+.state-blocked { color: #fca5a5; border-color: #7f1d1d; background: rgba(220, 38, 38, 0.14); }
+.state-payment_pending { color: #93c5fd; border-color: #1e3a8a; background: rgba(59, 130, 246, 0.12); }
+.theme-light .state-active { color: #14532d; background: #dcfce7; border-color: #86efac; }
+.theme-light .state-renewal_due { color: #713f12; background: #fef9c3; border-color: #fde047; }
+.theme-light .state-late { color: #7c2d12; background: #ffedd5; border-color: #fdba74; }
+.theme-light .state-blocked { color: #7f1d1d; background: #fee2e2; border-color: #fca5a5; }
+.theme-light .state-payment_pending { color: #1e3a8a; background: #dbeafe; border-color: #93c5fd; }
+
+.admin-flash-success, .theme-dark .flash.success { background: rgba(22, 163, 74, 0.18); color: #bbf7d0; }
+.flash { border: 1px solid var(--p-border); }
+.theme-light .flash.success { background: #dcfce7; color: #14532d; }
+.theme-light .flash.error { background: #fee2e2; color: #7f1d1d; }
+
+.admin-form {
+    display: grid;
+    gap: 0.55rem;
+}
+.admin-form-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: flex-end;
+}
+.admin-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--p-muted);
+}
+.admin-field input,
+.admin-field select,
+.admin-field textarea {
+    background: var(--p-bg-soft);
+    color: var(--p-text);
+    border: 1px solid var(--p-border);
+    padding: 0.4rem 0.5rem;
+    font: inherit;
+    font-weight: 400;
+    font-size: 0.88rem;
+    min-height: 2.1rem;
+}
+.admin-field textarea { min-height: 4.5rem; resize: vertical; }
+.admin-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.82rem;
+    color: var(--p-text);
+}
+
+.admin-btn, .admin-body .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.4rem 0.75rem;
+    min-height: 2.1rem;
+    border: 1px solid var(--p-border);
+    background: transparent;
+    color: var(--p-text);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+}
+.admin-btn:hover, .admin-body .btn:hover {
+    border-color: var(--p-accent);
+    color: var(--p-accent-ink);
+}
+.admin-btn.primary, .admin-body .btn.primary {
+    background: var(--p-accent);
+    border-color: var(--p-accent);
+    color: #0b0b0d;
+}
+.admin-btn.primary:hover, .admin-body .btn.primary:hover {
+    background: var(--p-accent-ink);
+    border-color: var(--p-accent-ink);
+    color: #0b0b0d;
+}
+.admin-btn.danger { color: #fca5a5; border-color: #7f1d1d; }
+.admin-btn.danger:hover { background: rgba(220, 38, 38, 0.2); color: #fecaca; }
+.theme-light .admin-btn.danger { color: #7f1d1d; }
+
+.admin-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: flex-end;
+    margin-bottom: 1rem;
+}
+
+.admin-row-actions { margin-top: 0.35rem; }
+.admin-row-actions summary {
+    cursor: pointer;
+    color: var(--p-accent-ink);
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 0.2rem 0;
+}
+.admin-actions-body {
+    display: grid;
+    gap: 0.7rem;
+    margin-top: 0.5rem;
+    min-width: 270px;
+    padding: 0.6rem;
+    border: 1px solid var(--p-border);
+    background: var(--p-bg-soft);
+}
+.admin-actions-body fieldset {
+    border: 1px solid var(--p-border);
+    padding: 0.55rem;
+    margin: 0;
+}
+.admin-actions-body legend {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--p-muted);
+    padding: 0 0.3rem;
+}
+
+.admin-chart {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.35rem;
+    min-height: 130px;
+    padding: 0.5rem 0 0;
+    border-bottom: 1px solid var(--p-border);
+}
+.admin-chart-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    height: 130px;
+}
+.admin-chart-bar {
+    width: 100%;
+    max-width: 26px;
+    min-height: 2px;
+    background: var(--p-accent);
+    border-radius: 2px 2px 0 0;
+}
+.admin-chart-label {
+    font-size: 0.62rem;
+    color: var(--p-muted);
+    white-space: nowrap;
+}
+
+/* Calendrier */
+.cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    border-left: 1px solid var(--p-border);
+    border-top: 1px solid var(--p-border);
+}
+.cal-weekday {
+    padding: 0.4rem 0.5rem;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--p-muted);
+    border-right: 1px solid var(--p-border);
+    border-bottom: 1px solid var(--p-border);
+    background: var(--p-bg-soft);
+}
+.cal-cell {
+    display: block;
+    min-height: 104px;
+    padding: 0.35rem;
+    text-decoration: none;
+    color: var(--p-text);
+    border-right: 1px solid var(--p-border);
+    border-bottom: 1px solid var(--p-border);
+    background: var(--p-surface);
+}
+.cal-cell:hover, .cal-cell:focus-visible { border-color: var(--p-accent); }
+.cal-cell.is-outside { background: var(--p-bg-soft); color: var(--p-muted); }
+.cal-cell.is-today { outline: 2px solid var(--p-accent); outline-offset: -2px; }
+.cal-cell.is-selected { background: rgba(255, 77, 28, 0.1); }
+.cal-daynum { display: block; font-size: 0.78rem; font-weight: 700; margin-bottom: 0.2rem; }
+.cal-event {
+    display: block;
+    font-size: 0.68rem;
+    line-height: 1.25;
+    margin-bottom: 0.12rem;
+    padding: 0.1rem 0.2rem;
+    border-left: 2px solid var(--p-border);
+    overflow-wrap: anywhere;
+}
+.cal-event.echeance { border-left-color: #eab308; }
+.cal-event.retard { border-left-color: #f97316; }
+.cal-event.blocage { border-left-color: #ef4444; }
+
+.cal-legend { display: flex; flex-wrap: wrap; gap: 0.75rem; font-size: 0.78rem; color: var(--p-muted); margin: 0.5rem 0 0; }
+.cal-legend span { display: inline-flex; align-items: center; gap: 0.3rem; }
+.cal-dot { width: 0.6rem; height: 0.6rem; display: inline-block; background: #eab308; }
+.cal-dot.retard { background: #f97316; }
+.cal-dot.blocage { background: #ef4444; }
+
+.admin-month-nav { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.admin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.55rem; }
+.admin-list li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.6rem;
+    border: 1px solid var(--p-border);
+    background: var(--p-bg-soft);
+}
+.admin-list .actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.admin-list .actions form { margin: 0; }
+
+@media (max-width: 760px) {
+    .admin-topbar { padding: 0.75rem; }
+    .admin-user { width: 100%; justify-content: space-between; }
+    .admin-table { min-width: 720px; }
+    .cal-cell { min-height: 78px; padding: 0.25rem; }
+    .cal-event { font-size: 0.6rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .admin-body *, .admin-body *::before, .admin-body *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+}

@@ -1,0 +1,239 @@
+{% extends "admin_base.html" %}
+{% block title %}Abonnements — Administration Lushi Foods{% endblock %}
+{% block content %}
+<div class="admin-head">
+    <div>
+        <p class="admin-eyebrow">// Abonnements</p>
+        <h1>Abonnements propriétaires</h1>
+        <p class="admin-muted admin-small">Un abonnement par propriétaire. Les clients sont gratuits et n'apparaissent pas ici.</p>
+    </div>
+</div>
+
+<form method="get" action="{{ url_for('admin_subscriptions') }}" class="admin-filters" role="search">
+    <label class="admin-field">Recherche
+        <input type="text" name="q" value="{{ q }}" placeholder="Nom, email, téléphone, restaurant">
+    </label>
+    <label class="admin-field">État
+        <select name="state">
+            <option value="">Tous</option>
+            {% for code, label in SUBSCRIPTION_STATE_LABELS.items() %}
+                <option value="{{ code }}" {{ 'selected' if state_filter == code else '' }}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label class="admin-field">Formule
+        <select name="plan">
+            <option value="">Toutes</option>
+            {% for p in plans %}
+                <option value="{{ p.code }}" {{ 'selected' if plan_filter == p.code else '' }}>{{ p.name }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <button class="admin-btn primary" type="submit">Filtrer</button>
+    <a class="admin-btn" href="{{ url_for('admin_subscriptions') }}">Réinitialiser</a>
+</form>
+
+<section class="admin-panel">
+    <div class="admin-panel-head">
+        <h2>{{ rows | length }} propriétaire(s)</h2>
+        <span class="admin-muted admin-small">Grâce par défaut : {{ settings.default_grace_days }} jour(s)</span>
+    </div>
+    {% if rows %}
+        <div class="admin-table-wrap">
+            <table class="admin-table">
+                <thead>
+                    <tr>
+                        <th>Propriétaire</th>
+                        <th>Restaurant</th>
+                        <th>Contact</th>
+                        <th>Formule</th>
+                        <th>État</th>
+                        <th>Échéance</th>
+                        <th>Dernier paiement</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                        {% set owner = row.owner %}
+                        {% set sub = row.subscription %}
+                        {% set form_next = request.full_path if request.query_string else request.path %}
+                        <tr id="owner-{{ owner.id }}">
+                            <td>
+                                <strong>{{ owner.name or '—' }}</strong>
+                                <br><span class="admin-muted admin-small">#{{ owner.id }}</span>
+                            </td>
+                            <td>{{ row.restaurants | join(', ') if row.restaurants else '—' }}</td>
+                            <td class="admin-small">
+                                {{ owner.email }}
+                                {% if owner.phone %}<br>{{ mask_phone(owner.phone) }}{% endif %}
+                            </td>
+                            <td>
+                                <strong>{{ row.plan.name if row.plan else row.plan_code }}</strong>
+                                {% if row.plan %}<br><span class="admin-muted admin-small">{{ plan_price_usd(row.plan) }} USD / mois</span>{% endif %}
+                                {% if sub and sub.manual_block %}<br><span class="admin-badge state-blocked">Blocage manuel</span>{% endif %}
+                                {% if sub and sub.grace_days is not none %}<br><span class="admin-muted admin-small">Grâce : {{ sub.grace_days }} j</span>{% endif %}
+                                {% if sub and sub.notes %}<br><span class="admin-muted admin-small">Notes : {{ sub.notes }}</span>{% endif %}
+                            </td>
+                            <td>
+                                <span class="admin-badge state-{{ row.state }}">{{ row.state_label }}</span>
+                                {% if row.block_date and row.state in ('late', 'renewal_due') %}
+                                    <br><span class="admin-muted admin-small">Blocage le {{ row.block_date.isoformat() }}</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ row.period_end.isoformat() if row.period_end else '—' }}</td>
+                            <td class="admin-small">
+                                {% if row.last_payment %}
+                                    {{ row.last_payment.paid_at }}<br>
+                                    {{ fmt_usd_cents(row.last_payment_usd) }} · {{ PAYMENT_STATUS_LABELS.get(row.last_payment.status, row.last_payment.status) }}
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                            <td>
+                                <details class="admin-row-actions" {% if selected_owner == owner.id %}open{% endif %}>
+                                    <summary>Gérer l'abonnement</summary>
+                                    <div class="admin-actions-body">
+                                        <form method="post" action="{{ url_for('admin_record_payment', owner_id=owner.id) }}" class="admin-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="next" value="{{ form_next }}">
+                                            <fieldset>
+                                                <legend>Enregistrer un paiement</legend>
+                                                <div class="admin-form-row">
+                                                    <label class="admin-field">Montant
+                                                        <input type="text" name="amount" inputmode="decimal" required placeholder="15">
+                                                    </label>
+                                                    <label class="admin-field">Devise
+                                                        <select name="currency">
+                                                            <option value="USD">USD</option>
+                                                            <option value="CDF">CDF</option>
+                                                        </select>
+                                                    </label>
+                                                    <label class="admin-field">Mode
+                                                        <select name="mode">
+                                                            {% for code, label in PAYMENT_MODES.items() %}
+                                                                <option value="{{ code }}">{{ label }}</option>
+                                                            {% endfor %}
+                                                        </select>
+                                                    </label>
+                                                    <label class="admin-field">Périodes
+                                                        <input type="number" name="periods" min="1" max="36" value="1">
+                                                    </label>
+                                                </div>
+                                                <div class="admin-form-row">
+                                                    <label class="admin-field">Référence
+                                                        <input type="text" name="reference" maxlength="120">
+                                                    </label>
+                                                    <label class="admin-field">Date du paiement
+                                                        <input type="date" name="paid_at" value="{{ today.isoformat() }}">
+                                                    </label>
+                                                    <label class="admin-field">Note
+                                                        <input type="text" name="note" maxlength="200">
+                                                    </label>
+                                                </div>
+                                                <label class="admin-check" style="margin-top:0.4rem">
+                                                    <input type="checkbox" name="accept_underpaid" value="1">
+                                                    Accepter quand même (montant inférieur au prix)
+                                                </label>
+                                                <button class="admin-btn primary" type="submit" style="margin-top:0.45rem">Enregistrer le paiement</button>
+                                            </fieldset>
+                                        </form>
+
+                                        <form method="post" action="{{ url_for('admin_set_period', owner_id=owner.id) }}" class="admin-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="next" value="{{ form_next }}">
+                                            <fieldset>
+                                                <legend>Programmer / modifier l'échéance</legend>
+                                                <div class="admin-form-row">
+                                                    <label class="admin-field">Nouvelle échéance
+                                                        <input type="date" name="period_end" value="{{ row.period_end.isoformat() if row.period_end else today.isoformat() }}" required>
+                                                    </label>
+                                                    <button class="admin-btn" type="submit">Enregistrer l'échéance</button>
+                                                </div>
+                                            </fieldset>
+                                        </form>
+
+                                        <form method="post" action="{{ url_for('admin_extend_subscription', owner_id=owner.id) }}" class="admin-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="next" value="{{ form_next }}">
+                                            <fieldset>
+                                                <legend>Prolonger</legend>
+                                                <div class="admin-form-row">
+                                                    <label class="admin-field">Nombre de jours
+                                                        <input type="number" name="days" min="1" max="3650" value="7" required>
+                                                    </label>
+                                                    <button class="admin-btn" type="submit">Prolonger</button>
+                                                </div>
+                                            </fieldset>
+                                        </form>
+
+                                        <form method="post" action="{{ url_for('admin_change_plan', owner_id=owner.id) }}" class="admin-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="next" value="{{ form_next }}">
+                                            <fieldset>
+                                                <legend>Changer de formule</legend>
+                                                <div class="admin-form-row">
+                                                    <label class="admin-field">Formule
+                                                        <select name="plan_code">
+                                                            {% for p in plans %}
+                                                                <option value="{{ p.code }}" {{ 'selected' if row.plan_code == p.code else '' }}>{{ p.name }} — {{ plan_price_usd(p) }} USD</option>
+                                                            {% endfor %}
+                                                        </select>
+                                                    </label>
+                                                    <button class="admin-btn" type="submit">Changer la formule</button>
+                                                </div>
+                                            </fieldset>
+                                        </form>
+
+                                        <form method="post" action="{{ url_for('admin_set_grace', owner_id=owner.id) }}" class="admin-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="next" value="{{ form_next }}">
+                                            <fieldset>
+                                                <legend>Délai de grâce</legend>
+                                                <div class="admin-form-row">
+                                                    <label class="admin-field">Jours (vide = {{ settings.default_grace_days }} par défaut)
+                                                        <input type="number" name="grace_days" min="0" max="365" value="{{ sub.grace_days if sub and sub.grace_days is not none else '' }}" placeholder="{{ settings.default_grace_days }}">
+                                                    </label>
+                                                    <button class="admin-btn" type="submit">Régler la grâce</button>
+                                                </div>
+                                            </fieldset>
+                                        </form>
+
+                                        <form method="post" action="{{ url_for('admin_set_manual_block', owner_id=owner.id) }}" class="admin-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="next" value="{{ form_next }}">
+                                            <input type="hidden" name="blocked" value="{{ '0' if sub and sub.manual_block else '1' }}">
+                                            <fieldset>
+                                                <legend>Blocage manuel</legend>
+                                                {% if sub and sub.manual_block %}
+                                                    <button class="admin-btn" type="submit" onclick="return confirm('Lever le blocage manuel de ce propriétaire ?');">Débloquer manuellement</button>
+                                                {% else %}
+                                                    <button class="admin-btn danger" type="submit" onclick="return confirm('Bloquer manuellement ce propriétaire ? Il ne pourra plus accéder à son espace.');">Bloquer manuellement</button>
+                                                {% endif %}
+                                            </fieldset>
+                                        </form>
+
+                                        <form method="post" action="{{ url_for('admin_update_notes', owner_id=owner.id) }}" class="admin-form">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="next" value="{{ form_next }}">
+                                            <fieldset>
+                                                <legend>Notes internes</legend>
+                                                <label class="admin-field">Notes
+                                                    <textarea name="notes" maxlength="2000">{{ sub.notes if sub and sub.notes else '' }}</textarea>
+                                                </label>
+                                                <button class="admin-btn" type="submit">Enregistrer les notes</button>
+                                            </fieldset>
+                                        </form>
+                                    </div>
+                                </details>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="admin-muted">Aucun propriétaire ne correspond à ces critères.</p>
+    {% endif %}
+</section>
+{% endblock %}

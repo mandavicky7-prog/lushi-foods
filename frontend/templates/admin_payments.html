@@ -1,0 +1,130 @@
+{% extends "admin_base.html" %}
+{% block title %}Paiements — Administration Lushi Foods{% endblock %}
+{% block content %}
+<div class="admin-head">
+    <div>
+        <p class="admin-eyebrow">// Paiements</p>
+        <h1>Paiements d'abonnement</h1>
+        <p class="admin-muted admin-small">Journal complet et file des déclarations « J'ai payé » en attente de confirmation.</p>
+    </div>
+</div>
+
+<section class="admin-panel" aria-labelledby="pending-title">
+    <div class="admin-panel-head">
+        <div>
+            <p class="admin-eyebrow">// 01. À confirmer</p>
+            <h2 id="pending-title">Déclarations en attente ({{ pending | length }})</h2>
+        </div>
+    </div>
+    {% if pending %}
+        <ul class="admin-list">
+            {% for row in pending %}
+                {% set p = row.payment %}
+                <li>
+                    <div>
+                        <strong>{{ p.owner_name or p.owner_email }}</strong>
+                        <span class="admin-muted admin-small">· {{ p.owner_email }}</span>
+                        <br>
+                        <span class="admin-small">
+                            Formule {{ PLAN_LABELS.get(p.plan_code, p.plan_code) }} ·
+                            Montant : {{ '%.2f' | format(p.amount_minor / 100) ~ ' USD' if p.currency == 'USD' else (p.amount_minor | string) ~ ' CDF' }}
+                            {% if p.currency != 'USD' %}<span class="admin-muted">(≈ {{ fmt_usd_cents(row.usd_cents) }})</span>{% endif %}
+                            · Référence attendue : {{ fmt_usd_cents(p.reference_amount_cents) }}
+                            · Mode : {{ PAYMENT_MODES.get(p.mode, p.mode) }}
+                            {% if p.airtel_mode %}· Airtel Money {{ 'manuel' if p.airtel_mode == 'manual' else 'API' }}{% endif %}
+                            {% if p.provider_status %}· Statut Airtel : {{ p.provider_status }}{% endif %}
+                            {% if p.msisdn %}· Numéro : {{ mask_phone(p.msisdn) }}{% endif %}
+                            {% if p.provider_reference or p.reference %}· Transaction : {{ p.provider_reference or p.reference }}{% endif %}
+                            · Date : {{ p.paid_at }} · {{ p.periods }} période(s)
+                            {% if p.note %}· Note : {{ p.note }}{% endif %}
+                        </span>
+                        {% if row.underpaid %}
+                            <br><span class="admin-badge state-late">Montant inférieur au prix : acceptation explicite requise</span>
+                        {% endif %}
+                    </div>
+                    <div class="actions">
+                        <form method="post" action="{{ url_for('admin_confirm_payment', payment_id=p.id) }}" class="admin-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="next" value="{{ request.path }}">
+                            {% if row.underpaid %}
+                                <label class="admin-check">
+                                    <input type="checkbox" name="accept_underpaid" value="1" required>
+                                    Accepter quand même
+                                </label>
+                            {% endif %}
+                            <button class="admin-btn primary" type="submit" onclick="return confirm('Confirmer ce paiement et prolonger l\'abonnement ?');">Confirmer</button>
+                        </form>
+                        <form method="post" action="{{ url_for('admin_reject_payment', payment_id=p.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="next" value="{{ request.path }}">
+                            <button class="admin-btn danger" type="submit" onclick="return confirm('Refuser ce paiement ? Aucun effet sur l\'échéance.');">Refuser</button>
+                        </form>
+                    </div>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="admin-muted">Aucune déclaration en attente.</p>
+    {% endif %}
+</section>
+
+<section class="admin-panel" aria-labelledby="journal-title">
+    <div class="admin-panel-head">
+        <div>
+            <p class="admin-eyebrow">// 02. Journal</p>
+            <h2 id="journal-title">Tous les paiements ({{ rows | length }})</h2>
+        </div>
+    </div>
+    {% if rows %}
+        <div class="admin-table-wrap">
+            <table class="admin-table">
+                <thead>
+                    <tr>
+                        <th>Propriétaire</th>
+                        <th>Formule</th>
+                        <th>Montant</th>
+                        <th>Mode / canal</th>
+                        <th>Transaction</th>
+                        <th>Date</th>
+                        <th>Statut</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                        {% set p = row.payment %}
+                        <tr>
+                            <td>
+                                {{ p.owner_name or '—' }}
+                                <br><span class="admin-muted admin-small">{{ p.owner_email }}</span>
+                            </td>
+                            <td>{{ PLAN_LABELS.get(p.plan_code, p.plan_code) }}</td>
+                            <td class="num">
+                                {{ '%.2f' | format(p.amount_minor / 100) ~ ' USD' if p.currency == 'USD' else (p.amount_minor | string) ~ ' CDF' }}
+                                <br><span class="admin-muted admin-small">Référence {{ fmt_usd_cents(p.reference_amount_cents) }} · {{ fmt_usd_cents(row.usd_cents) }}</span>
+                                {% if p.periods > 1 %}<br><span class="admin-muted admin-small">{{ p.periods }} périodes</span>{% endif %}
+                            </td>
+                            <td>
+                                {{ PAYMENT_MODES.get(p.mode, p.mode) }}
+                                {% if p.airtel_mode %}<br><span class="admin-muted admin-small">Airtel Money {{ 'manuel' if p.airtel_mode == 'manual' else 'API' }}</span>{% endif %}
+                                {% if p.msisdn %}<br><span class="admin-muted admin-small">{{ mask_phone(p.msisdn) }}</span>{% endif %}
+                            </td>
+                            <td class="admin-small">
+                                {{ p.provider_reference or p.reference or '—' }}
+                                {% if p.provider_status %}<br><span class="admin-muted">Statut Airtel : {{ p.provider_status }}</span>{% endif %}
+                                {% if p.note %}<br><span class="admin-muted">{{ p.note }}</span>{% endif %}
+                            </td>
+                            <td>{{ p.paid_at }}{% if p.period_end %}<br><span class="admin-muted admin-small">Période : {{ p.period_start }} → {{ p.period_end }}</span>{% endif %}</td>
+                            <td>
+                                <span class="admin-badge state-{{ 'active' if p.status == 'confirmed' else ('blocked' if p.status == 'rejected' else 'payment_pending') }}">{{ PAYMENT_STATUS_LABELS.get(p.status, p.status) }}</span>
+                                <br><span class="admin-muted admin-small">{{ 'par ' ~ (p.recorded_by or '—') }}</span>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="admin-muted">Aucun paiement enregistré.</p>
+    {% endif %}
+</section>
+{% endblock %}

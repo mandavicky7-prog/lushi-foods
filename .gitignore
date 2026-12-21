@@ -1,0 +1,15 @@
+# Secrets locaux (identifiants Twilio...)
+.env
+
+# Base de donnees et uploads locaux
+instance/
+*.db
+*.sqlite3
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Outils
+.pytest_cache/

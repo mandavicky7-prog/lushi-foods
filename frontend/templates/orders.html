@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Mes commandes — Lushi Foods{% endblock %}
+{% block content %}
+    <div class="store-toolbar">
+        <div>
+            <h1>Mes commandes</h1>
+            <p class="muted">Suivez l'état de vos commandes et retrouvez vos factures.</p>
+        </div>
+        <a class="btn" href="{{ url_for('restaurants') }}">Découvrir les restaurants</a>
+    </div>
+
+    {% if orders %}
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                    <tr><th>N°</th><th>Restaurant</th><th>Date</th><th>Livraison</th>
+                        <th>Total</th><th>Statut</th><th>Facture</th></tr>
+                </thead>
+                <tbody>
+                    {% for o in orders %}
+                        <tr>
+                            <td>F-{{ '%06d' | format(o.id) }}</td>
+                            <td>
+                                <a href="{{ url_for('restaurant', restaurant_id=o.restaurant_id) }}">{{ o.restaurant_name }}</a>
+                            </td>
+                            <td>{{ o.created_at }}</td>
+                            <td class="muted">{{ o.delivery_address or '—' }}</td>
+                            <td>{{ o.total_amount | money_cur(o.currency) }}</td>
+                            <td>
+                                <span class="status-badge status-{{ o.status }}">{{ order_statuses.get(o.status, o.status) }}</span>
+                            </td>
+                            <td><a href="{{ url_for('invoice', order_id=o.id) }}">voir</a> ·
+                                <a href="{{ url_for('invoice_download_pdf', order_id=o.id) }}">PDF</a></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-store">
+            <p class="empty-emoji" aria-hidden="true"><img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt=""></p>
+            <p class="muted">Vous n'avez pas encore de commande.</p>
+            <a class="btn primary" href="{{ url_for('restaurants') }}">Parcourir les restaurants</a>
+        </div>
+    {% endif %}
+{% endblock %}

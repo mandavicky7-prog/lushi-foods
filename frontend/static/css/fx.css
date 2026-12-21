@@ -1,0 +1,407 @@
+/* =========================================================================
+   fx.css - fondations visuelles et animations (Lushi Foods)
+   Modules : reveal, tilt 3D, calques flottants, carrousel enroule, panneau
+   de composition, vol vers le panier. Respecte prefers-reduced-motion.
+   ========================================================================= */
+
+/* --- Apparition au scroll ------------------------------------------------ */
+html.js .fx-reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+        opacity 0.6s ease,
+        transform 0.6s cubic-bezier(0.22, 0.61, 0.36, 1);
+    transition-delay: calc(var(--i, 0) * 70ms);
+    will-change: opacity, transform;
+}
+html.js .fx-reveal.is-in { opacity: 1; transform: none; }
+
+/* --- Inclinaison 3D + reflet --------------------------------------------- */
+.fx-tilt {
+    position: relative;
+    transform-style: preserve-3d;
+    transition: transform 0.25s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+    will-change: transform;
+}
+.fx-tilt.is-tilting { transition: none; }
+.fx-tilt:hover { border-color: var(--p-accent, #ff4d1c); }
+.fx-glare {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+        220px circle at var(--mx, 50%) var(--my, 50%),
+        rgba(255, 255, 255, 0.14),
+        transparent 60%
+    );
+    transition: opacity 0.3s ease;
+}
+.fx-tilt:hover .fx-glare { opacity: 1; }
+
+/* --- Elements flottants (ingredients, plats) ----------------------------- */
+.fx-float {
+    position: absolute;
+    z-index: 1;
+    pointer-events: none;
+    will-change: transform;
+    animation: fxFloat var(--dur, 5s) ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+}
+.fx-float img { width: 100%; height: 100%; object-fit: contain; display: block; }
+@keyframes fxFloat {
+    0%, 100% { transform: translateY(-7px) rotate(var(--rot, -3deg)); }
+    50% { transform: translateY(7px) rotate(calc(var(--rot, -3deg) * -1)); }
+}
+
+/* --- Carrousel 3D enroule ------------------------------------------------- */
+.fx-carousel { position: relative; }
+.fx-stage {
+    position: relative;
+    height: 460px;
+    perspective: 1200px;
+    transform-style: preserve-3d;
+    overflow: hidden;
+    touch-action: pan-y;
+    cursor: grab;
+}
+.fx-stage:active { cursor: grabbing; }
+.fx-slide {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: min(80%, 340px);
+    transform: translateX(-50%);
+    transform-style: preserve-3d;
+    transition:
+        transform 0.55s cubic-bezier(0.22, 0.61, 0.36, 1),
+        opacity 0.45s ease,
+        filter 0.45s ease;
+    will-change: transform, opacity;
+}
+.fx-slide.is-center { z-index: 5; }
+.fx-slide.is-center .product-card,
+.fx-slide.is-center .prem-resto-card { border-color: var(--p-accent, #ff4d1c); }
+.fx-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.8rem;
+    margin-top: 0.6rem;
+}
+.fx-arrow {
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--p-border, #26262b);
+    background: transparent;
+    color: var(--p-text, #f4f0ea);
+    cursor: pointer;
+    transition: border-color 0.2s ease, color 0.2s ease;
+}
+.fx-arrow:hover { border-color: var(--p-accent, #ff4d1c); color: var(--p-accent-ink, #ff7a4d); }
+.fx-arrow svg { width: 18px; height: 18px; }
+.fx-dots { display: flex; gap: 0.35rem; align-items: center; }
+.fx-dot {
+    width: 7px;
+    height: 7px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--p-border, #26262b);
+    cursor: pointer;
+    transition: background 0.2s ease, transform 0.2s ease;
+}
+.fx-dot.is-active { background: var(--p-accent, #ff4d1c); transform: scale(1.35); }
+
+/* Mode grille : repli sans JS / choix de l'utilisateur. */
+.fx-carousel.is-grid .fx-stage {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 1rem;
+    height: auto;
+    perspective: none;
+    overflow: visible;
+    cursor: auto;
+}
+.fx-carousel.is-grid .fx-slide {
+    position: static;
+    width: auto;
+    transform: none !important;
+    opacity: 1 !important;
+    filter: none !important;
+}
+.fx-carousel.is-grid .fx-controls { display: none; }
+
+/* --- Panneau de composition (feuille) ----------------------------------- */
+.sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(3px);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+.sheet-backdrop.is-open { opacity: 1; }
+.compose-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 61;
+    max-height: 92vh;
+    overflow-y: auto;
+    padding: 1.1rem 1.1rem 1.4rem;
+    background: var(--p-surface, #131316);
+    border-top: 1px solid var(--p-border, #26262b);
+    transform: translateY(100%);
+    transition: transform 0.45s cubic-bezier(0.22, 0.61, 0.36, 1);
+    box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.45);
+}
+.compose-sheet.is-open { transform: translateY(0); }
+.sheet-handle {
+    width: 60px;
+    height: 4px;
+    margin: 0 auto 0.8rem;
+    background: var(--p-border, #26262b);
+    border-radius: 999px;
+    cursor: grab;
+}
+.sheet-close {
+    position: absolute;
+    top: 0.7rem;
+    right: 0.8rem;
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--p-border, #26262b);
+    background: transparent;
+    color: var(--p-text, #f4f0ea);
+    cursor: pointer;
+}
+.sheet-close:hover { border-color: var(--p-accent, #ff4d1c); }
+.sheet-close svg { width: 18px; height: 18px; }
+.sheet-grid { display: flex; flex-direction: column; gap: 1rem; }
+.sheet-visual { position: relative; }
+.sheet-image {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: var(--p-surface-2, #17171b);
+    border: 1px solid var(--p-border, #26262b);
+}
+.sheet-image img {
+    width: 70%;
+    height: 70%;
+    object-fit: contain;
+    transition: opacity 0.25s ease;
+}
+.sheet-float-layer { position: absolute; inset: 0; pointer-events: none; }
+.sheet-ingredient {
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    margin-left: -20px;
+    margin-top: -20px;
+}
+.sheet-ingredient img { width: 100%; height: 100%; object-fit: contain; }
+.sheet-content h2 { margin: 0 0 0.1rem; font-size: clamp(1.8rem, 4vw, 2.6rem); }
+.sheet-step { margin-top: 1rem; }
+.sheet-step h3 { margin: 0 0 0.5rem; font-size: 1.25rem; }
+.size-tiles { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.size-tile {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 56px;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--p-border, #26262b);
+    background: transparent;
+    color: var(--p-text, #f4f0ea);
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+.size-tile:hover { border-color: var(--p-accent, #ff4d1c); }
+.size-tile.is-active {
+    border-color: var(--p-accent, #ff4d1c);
+    background: rgba(255, 77, 28, 0.1);
+}
+.size-tile .size-picto {
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--p-border, #26262b);
+    border-radius: 50%;
+    font-size: 0.7rem;
+    color: var(--p-accent-ink, #ff7a4d);
+}
+.size-tile strong { font-size: 0.85rem; display: block; }
+.size-tile small { color: var(--p-muted, #a7a29b); font-size: 0.7rem; }
+.size-tile .size-price { margin-left: auto; font-size: 0.78rem; color: var(--p-accent-ink, #ff7a4d); }
+.extra-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.extra-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 56px;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--p-border, #26262b);
+    background: transparent;
+    color: var(--p-text, #f4f0ea);
+    cursor: pointer;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+.extra-btn img { width: 28px; height: 28px; object-fit: contain; }
+.extra-btn:hover { border-color: var(--p-accent, #ff4d1c); }
+.extra-btn.is-active {
+    border-color: var(--p-accent, #ff4d1c);
+    background: rgba(255, 77, 28, 0.12);
+}
+.extra-btn small { display: block; color: var(--p-muted, #a7a29b); font-size: 0.68rem; }
+.extra-btn .extra-price { color: var(--p-accent-ink, #ff7a4d); font-size: 0.75rem; }
+.sheet-footer {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    flex-wrap: wrap;
+    margin-top: 1.2rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--p-border, #26262b);
+}
+.sheet-total { margin: 0; margin-left: auto; font-size: 1.15rem; font-weight: 700; color: var(--p-accent-ink, #ff7a4d); }
+.sheet-add { min-height: 48px; }
+.sheet-fallback { margin-top: 0.8rem; }
+.qty button { min-width: 44px; min-height: 44px; }
+
+/* --- Vol vers le panier -------------------------------------------------- */
+.fx-fly {
+    position: fixed;
+    z-index: 80;
+    pointer-events: none;
+    object-fit: contain;
+    will-change: transform, opacity;
+}
+.fx-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 6.5rem;
+    z-index: 82;
+    transform: translate(-50%, 12px);
+    padding: 0.55rem 0.9rem;
+    background: var(--p-accent, #ff4d1c);
+    color: var(--p-on-accent, #0b0b0d);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.fx-toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+
+/* --- Compteurs ----------------------------------------------------------- */
+[data-count] { font-variant-numeric: tabular-nums; }
+
+/* --- Bouton panier flottant (mobile) ------------------------------------ */
+.fx-cart-float {
+    position: fixed;
+    right: 1rem;
+    bottom: calc(1rem + env(safe-area-inset-bottom));
+    z-index: 45;
+    width: 54px;
+    height: 54px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--p-accent, #ff4d1c);
+    color: var(--p-on-accent, #0b0b0d);
+    border: 0;
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+    text-decoration: none;
+    transition: transform 0.15s ease;
+}
+.fx-cart-float:hover { transform: translateY(-2px); }
+.fx-cart-float:active { transform: scale(0.94); }
+.fx-cart-float svg { width: 22px; height: 22px; }
+.fx-cart-float .cart-badge { position: absolute; top: -8px; right: -8px; }
+@media (min-width: 721px) { .fx-cart-float { display: none; } }
+
+/* --- Menu plein ecran (mobile) ------------------------------------------ */
+.fx-menu {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: flex;
+    flex-direction: column;
+    padding: 2rem 1.4rem;
+    background: var(--p-bg, #0b0b0d);
+    color: var(--p-text, #f4f0ea);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-8px);
+    transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s;
+}
+.fx-menu.is-open { opacity: 1; visibility: visible; transform: none; }
+.fx-menu-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2rem; }
+.fx-menu-links { display: flex; flex-direction: column; gap: 0.2rem; }
+.fx-menu-links a, .fx-menu-links button {
+    font-family: var(--p-serif, serif);
+    font-size: clamp(1.7rem, 7vw, 2.6rem);
+    text-align: left;
+    padding: 0.5rem 0;
+    color: var(--p-text, #f4f0ea);
+    text-decoration: none;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--p-border, #26262b);
+    cursor: pointer;
+}
+.fx-menu-links a:hover, .fx-menu-links button:hover { color: var(--p-accent-ink, #ff7a4d); }
+.fx-menu-close {
+    width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--p-border, #26262b); background: transparent; color: inherit; cursor: pointer;
+}
+.fx-menu-note { margin-top: auto; color: var(--p-muted, #a7a29b); font-size: 0.78rem; }
+
+/* --- Accessibilite : mouvement reduit ----------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+    html.js .fx-reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
+    .fx-float, .sheet-ingredient { animation: none !important; }
+    .fx-slide { transition: none !important; }
+    .fx-tilt { transition: none !important; }
+    .compose-sheet { transition: opacity 0.15s linear !important; transform: none !important; }
+    .compose-sheet:not(.is-open) { display: none; }
+    .fx-stage { perspective: none; height: auto; display: flex; gap: 1rem; overflow-x: auto; scroll-snap-type: x mandatory; }
+    .fx-slide {
+        position: static; transform: none !important; opacity: 1 !important; filter: none !important;
+        flex: 0 0 min(80%, 340px); scroll-snap-align: center;
+    }
+    .fx-controls { display: none; }
+}
+
+/* --- Desktop : panneau de composition en deux colonnes ------------------ */
+@media (min-width: 760px) {
+    .compose-sheet {
+        left: 50%;
+        right: auto;
+        width: min(920px, 94vw);
+        transform: translate(-50%, 100%);
+        border-left: 1px solid var(--p-border, #26262b);
+        border-right: 1px solid var(--p-border, #26262b);
+        padding: 1.4rem;
+    }
+    .compose-sheet.is-open { transform: translate(-50%, 0); }
+    .sheet-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 1.4rem; }
+}

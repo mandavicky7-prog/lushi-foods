@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#ff4d1c">
+    <title>{% block title %}Administration — Lushi Foods{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='home.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+</head>
+<body class="theme-{{ current_theme }} admin-body">
+    <header class="admin-topbar">
+        <a class="admin-brand" href="{{ url_for('admin_dashboard') }}">
+            LUSHI FOODS <span>ADMIN</span>
+        </a>
+        <nav class="admin-nav" aria-label="Navigation administrateur">
+            <a href="{{ url_for('admin_dashboard') }}" class="{{ 'is-active' if request.endpoint == 'admin_dashboard' else '' }}" {% if request.endpoint == 'admin_dashboard' %}aria-current="page"{% endif %}>Tableau de bord</a>
+            <a href="{{ url_for('admin_subscriptions') }}" class="{{ 'is-active' if request.endpoint == 'admin_subscriptions' else '' }}" {% if request.endpoint == 'admin_subscriptions' %}aria-current="page"{% endif %}>Abonnements</a>
+            <a href="{{ url_for('admin_payments') }}" class="{{ 'is-active' if request.endpoint == 'admin_payments' else '' }}" {% if request.endpoint == 'admin_payments' %}aria-current="page"{% endif %}>Paiements</a>
+            <a href="{{ url_for('admin_calendar') }}" class="{{ 'is-active' if request.endpoint == 'admin_calendar' else '' }}" {% if request.endpoint == 'admin_calendar' %}aria-current="page"{% endif %}>Calendrier</a>
+            <a href="{{ url_for('admin_settings') }}" class="{{ 'is-active' if request.endpoint == 'admin_settings' else '' }}" {% if request.endpoint == 'admin_settings' %}aria-current="page"{% endif %}>Réglages</a>
+        </nav>
+        <div class="admin-user">
+            <span>{{ current_user.email }}</span>
+            <form method="post" action="{{ url_for('admin_logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn" type="submit">Déconnexion</button>
+            </form>
+        </div>
+    </header>
+
+    <main class="container admin-main">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <ul class="flashes" role="status">
+                    {% for category, message in messages %}
+                        <li class="flash {{ category }}">{{ message }}</li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+{% block title %}Lushi Foods — Commandez en ligne{% endblock %}
+{% block content %}
+<div class="prem-home">
+    <section class="prem-hero">
+        <div class="prem-hero-copy">
+            <p class="eyebrow fx-reveal"><span class="eyebrow-mark">//</span> 01. Commander en ligne</p>
+            <h1 class="prem-title">
+                <span class="hero-line" style="--i:0">Les plats que vous aimez,</span>
+                <span class="hero-line" style="--i:1"><em>livrés</em> chez vous.</span>
+            </h1>
+            <p class="prem-intro fx-reveal" style="--i:2">
+                Choisissez un restaurant, composez votre panier et suivez votre commande en direct.
+                Propriétaire : {{ SUBSCRIPTION_PRICE_USD }} {{ SUBSCRIPTION_CURRENCY }} / {{ SUBSCRIPTION_PERIOD }} ·
+                clients <strong>gratuits</strong>.
+            </p>
+
+            <form class="app-search prem-search fx-reveal" style="--i:3" method="get" action="{{ url_for('restaurants') }}">
+                <label class="search-pill">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"/>
+                        <path d="M20 20l-3.2-3.2"/>
+                    </svg>
+                    <input type="search" name="q" value="{{ q or '' }}"
+                           placeholder="Rechercher un restaurant (nom ou adresse)…" aria-label="Rechercher un restaurant">
+                </label>
+                <button class="filter-btn" type="submit" aria-label="Rechercher">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M5 12h14M13 6l6 6-6 6"/>
+                    </svg>
+                </button>
+            </form>
+
+            <div class="prem-hero-actions fx-reveal" style="--i:4">
+                <a class="prem-btn" href="#restaurants">Explorer les restaurants</a>
+                {% if current_user and current_user.role == ROLE_OWNER %}
+                    <a class="prem-link" href="{{ url_for('create_restaurant') }}">Ajouter mon restaurant <span aria-hidden="true">→</span></a>
+                {% elif not current_user %}
+                    <a class="prem-link" href="{{ url_for('register') }}">Créer un compte propriétaire <span aria-hidden="true">→</span></a>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="prem-hero-visual fx-reveal" style="--i:2">
+            <div class="hero-glow" aria-hidden="true"></div>
+            <div class="hero-float">
+                {% if hero_item and hero_item.image_filename %}
+                    <img src="{{ url_for('menu_item_image', item_id=hero_item.id) }}" alt="{{ hero_item.name }}">
+                {% elif hero_item and (hero_item | food_icon) %}
+                    <img src="{{ url_for('static', filename=hero_item | food_icon) }}" alt="">
+                {% else %}
+                    <img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="">
+                {% endif %}
+            </div>
+            {% if hero_item %}
+                <p class="hero-caption">{{ hero_item.name }} · <span>{{ hero_item | item_price }}</span></p>
+            {% endif %}
+        </div>
+    </section>
+
+    <div class="prem-marquee" aria-hidden="true">
+        <div class="marquee-track">
+            {% for _ in range(2) %}
+                {% for category in menu_categories %}
+                    <span>{{ category }}</span><span class="marquee-dot">◆</span>
+                {% endfor %}
+                <span>Livraison suivie</span><span class="marquee-dot">◆</span>
+                <span>Facture PDF</span><span class="marquee-dot">◆</span>
+            {% endfor %}
+        </div>
+    </div>
+
+    <section id="plats" class="prem-section">
+        <header class="prem-section-head fx-reveal">
+            <p class="eyebrow"><span class="eyebrow-mark">//</span> 02. Plats à la une</p>
+            <h2>La sélection du moment</h2>
+            <p class="muted">Quelques plats réels, prêts à rejoindre votre panier.</p>
+        </header>
+
+        {% if featured_items %}
+            <div class="fx-carousel" data-carousel aria-roledescription="carrousel" aria-label="Plats à la une">
+                <div class="fx-stage">
+                    {% for item in featured_items %}
+                        {% set icon = item | food_icon %}
+                        <div class="fx-slide" role="group" aria-label="{{ loop.index }} sur {{ featured_items | length }}">
+                            <article class="dish-card fx-tilt" id="dish-{{ item.id }}">
+                                <span class="fx-glare" aria-hidden="true"></span>
+                                <div class="dish-media">
+                                    <span class="dish-cat">{{ item.category or 'Autres' }}</span>
+                                    {% if item.image_filename %}
+                                        <img src="{{ url_for('menu_item_image', item_id=item.id) }}" alt="{{ item.name }}" loading="lazy">
+                                    {% elif icon %}
+                                        <img src="{{ url_for('static', filename=icon) }}" alt="" loading="lazy">
+                                    {% else %}
+                                        <img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="" loading="lazy">
+                                    {% endif %}
+                                </div>
+                                <div class="dish-body">
+                                    <h3>{{ item.name }}</h3>
+                                    <p class="dish-resto">{{ item.restaurant_name }}</p>
+                                    <div class="dish-foot">
+                                        <span class="dish-price">{{ item | item_price }}</span>
+                                        <form method="post" action="{{ url_for('cart_add', restaurant_id=item.restaurant_id) }}">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="item_id" value="{{ item.id }}">
+                                            <input type="hidden" name="qty" value="1">
+                                            <button class="dish-add" type="submit"
+                                                    data-sheet-open="{{ item.id }}"
+                                                    aria-label="Ajouter {{ item.name }} au panier">+</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            </article>
+                        </div>
+                    {% endfor %}
+                </div>
+                <div class="fx-controls">
+                    <button class="fx-arrow" type="button" data-car-prev aria-label="Plat précédent">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+                    </button>
+                    <div class="fx-dots" data-car-dots></div>
+                    <button class="fx-arrow" type="button" data-car-next aria-label="Plat suivant">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                    </button>
+                    <button class="fx-arrow fx-view" type="button" data-car-view aria-label="Basculer entre carrousel et grille">Grille</button>
+                </div>
+                <p class="sr-only" aria-live="polite" data-car-live></p>
+            </div>
+        {% else %}
+            <div class="prem-empty fx-reveal">
+                <img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="">
+                <p class="muted">Aucun plat pour le moment. Créez un restaurant pour commencer.</p>
+            </div>
+        {% endif %}
+    </section>
+
+    <section id="restaurants" class="prem-section">
+        <header class="prem-section-head fx-reveal">
+            <p class="eyebrow"><span class="eyebrow-mark">//</span> 03. Restaurants disponibles</p>
+            <h2>Où manger aujourd'hui {% if q %}<span class="muted">· « {{ q }} »</span>{% endif %}</h2>
+            <p class="muted">Découvrez les restaurants de l'application.</p>
+        </header>
+
+        {% if restaurants %}
+            <div class="fx-carousel" data-carousel aria-roledescription="carrousel" aria-label="Restaurants disponibles">
+                <div class="fx-stage">
+                    {% for r in restaurants %}
+                        <div class="fx-slide" role="group" aria-label="{{ loop.index }} sur {{ restaurants | length }}">
+                            <article class="prem-resto-card fx-tilt">
+                                <span class="fx-glare" aria-hidden="true"></span>
+                                <div class="prem-resto-cover">
+                                    <img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="">
+                                    <span class="prem-resto-count">{{ r.menu_count }} plat(s)</span>
+                                </div>
+                                <div class="prem-resto-body">
+                                    <h3>{{ r.name }}</h3>
+                                    <p class="prem-address">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M12 21s-7-6.1-7-11a7 7 0 1114 0c0 4.9-7 11-7 11z"/>
+                                            <circle cx="12" cy="10" r="2.5"/>
+                                        </svg>
+                                        {{ r.address }}
+                                    </p>
+                                    <div class="prem-resto-actions">
+                                        <a class="prem-btn small" href="{{ url_for('restaurant', restaurant_id=r.id) }}">Entrer</a>
+                                        <a class="prem-link small" href="{{ url_for('restaurant_map', restaurant_id=r.id) }}">
+                                            Voir sur la carte <span class="sr-only">Marquer sur la map</span>
+                                        </a>
+                                    </div>
+                                </div>
+                            </article>
+                        </div>
+                    {% endfor %}
+                </div>
+                <div class="fx-controls">
+                    <button class="fx-arrow" type="button" data-car-prev aria-label="Restaurant précédent">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+                    </button>
+                    <div class="fx-dots" data-car-dots></div>
+                    <button class="fx-arrow" type="button" data-car-next aria-label="Restaurant suivant">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                    </button>
+                    <button class="fx-arrow fx-view" type="button" data-car-view aria-label="Basculer entre carrousel et grille">Grille</button>
+                </div>
+                <p class="sr-only" aria-live="polite" data-car-live></p>
+            </div>
+        {% else %}
+            <div class="prem-empty fx-reveal">
+                <img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="">
+                <p class="muted">Aucun restaurant pour le moment.</p>
+            </div>
+        {% endif %}
+    </section>
+
+    <section class="prem-section">
+        <header class="prem-section-head fx-reveal">
+            <p class="eyebrow"><span class="eyebrow-mark">//</span> 04. Explorer</p>
+            <h2>Par catégorie</h2>
+            <p class="muted">Chaque tuile ouvre le catalogue filtré.</p>
+        </header>
+        <div class="fx-mosaic">
+            {% for category in menu_categories %}
+                <a class="fx-mosaic-tile fx-reveal" style="--i:{{ loop.index0 }}"
+                   href="{% if restaurants %}{{ url_for('restaurant', restaurant_id=restaurants[0].id, category=category) }}{% else %}{{ url_for('restaurants') }}{% endif %}">
+                    <img src="{{ url_for('static', filename=category_icon_images[category]) }}" alt="" loading="lazy">
+                    <span class="fx-mosaic-label">{{ category }}</span>
+                </a>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="prem-section fx-how">
+        <header class="prem-section-head fx-reveal">
+            <p class="eyebrow"><span class="eyebrow-mark">//</span> 05. Comment ça marche</p>
+            <h2>Trois étapes</h2>
+        </header>
+        <ol class="fx-steps">
+            <li class="fx-step fx-reveal">
+                <span class="fx-step-num">01</span>
+                <div>
+                    <h3>Choisir un restaurant</h3>
+                    <p class="muted">Parcourez les restaurants disponibles et ouvrez leur menu.</p>
+                </div>
+            </li>
+            <li class="fx-step fx-reveal">
+                <span class="fx-step-num">02</span>
+                <div>
+                    <h3>Composer et commander</h3>
+                    <p class="muted">Choisissez la taille, les ingrédients, puis validez votre panier.</p>
+                </div>
+            </li>
+            <li class="fx-step fx-reveal">
+                <span class="fx-step-num">03</span>
+                <div>
+                    <h3>Suivre la livraison</h3>
+                    <p class="muted">Partagez le lien au livreur et suivez la commande sur la carte.</p>
+                </div>
+            </li>
+        </ol>
+    </section>
+</div>
+{% include "_sheet.html" %}
+{% endblock %}

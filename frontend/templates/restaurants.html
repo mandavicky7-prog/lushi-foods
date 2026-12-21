@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Restaurants — Lushi Foods{% endblock %}
+{% block content %}
+    <div class="section-head">
+        <div>
+            <h1>Restaurants de l'application</h1>
+            <p class="muted">Recherchez un restaurant par nom ou adresse. La consultation est gratuite.</p>
+        </div>
+    </div>
+
+    <form class="app-search" method="get" action="{{ url_for('restaurants') }}">
+        <label class="search-pill">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"/>
+                <path d="M20 20l-3.2-3.2"/>
+            </svg>
+            <input type="search" name="q" value="{{ q or '' }}"
+                   placeholder="Rechercher un restaurant (nom ou adresse)…" aria-label="Rechercher un restaurant">
+        </label>
+        <button class="filter-btn" type="submit" aria-label="Rechercher">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14M13 6l6 6-6 6"/>
+            </svg>
+        </button>
+        {% if q %}<a class="reset-link" href="{{ url_for('restaurants') }}">Effacer</a>{% endif %}
+    </form>
+
+    {% if q %}
+        <p class="muted">{{ restaurants|length }} résultat(s) pour « {{ q }} ».</p>
+    {% endif %}
+
+    {% if restaurants %}
+        <div class="resto-grid">
+            {% for r in restaurants %}
+                <article class="card resto-card">
+                    <div class="resto-cover" aria-hidden="true"><img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt=""></div>
+                    <div class="resto-body">
+                        <span class="category-tag">{{ r.menu_count }} plat(s)</span>
+                        <h3>{{ r.name }}</h3>
+                        <p class="muted">
+                            <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.1-7-11a7 7 0 1114 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                            {{ r.address }}
+                        </p>
+                        <div class="row">
+                            <a class="btn primary" href="{{ url_for('restaurant', restaurant_id=r.id) }}">Voir le menu</a>
+                            <a class="btn ghost" href="{{ url_for('restaurant_map', restaurant_id=r.id) }}">
+                                <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
+                                Carte <span class="sr-only">Marquer sur la map</span>
+                            </a>
+                        </div>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="empty-store">
+            <p class="empty-emoji" aria-hidden="true"><img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt=""></p>
+            <p class="muted">
+                {% if q %}Aucun restaurant ne correspond à « {{ q }} ».
+                {% else %}Aucun restaurant pour le moment.{% endif %}
+            </p>
+        </div>
+    {% endif %}
+{% endblock %}

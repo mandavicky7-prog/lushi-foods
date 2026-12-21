@@ -1,0 +1,498 @@
+{% extends "base.html" %}
+{% block title %}Abonnement — Lushi Foods{% endblock %}
+{% block content %}
+<div class="prem-owner subscribe-page">
+    {% set is_owner = current_user and current_user.role == ROLE_OWNER %}
+    {% set has_active_pending = focus_payment and focus_payment.status == 'pending' %}
+    {% set pending_blocked = has_active_pending %}
+
+    <header class="owner-head fx-reveal">
+        <p class="eyebrow"><span class="eyebrow-mark">//</span> Abonnement propriétaire</p>
+        <h1>Choisissez votre formule</h1>
+        <p class="muted">
+            Paiement sécurisé par <strong>Airtel Money</strong>. Les comptes clients restent gratuits.
+        </p>
+    </header>
+
+    {% if is_owner and not active_subscription %}
+        <div class="flash error subscription-banner" role="alert">
+            {% if state == 'blocked' or subscription.manual_block %}
+                <strong>Votre abonnement est suspendu — veuillez payer pour continuer.</strong>
+                {% if subscription and subscription.current_period_end and not subscription.manual_block %}
+                    <br>Échéance dépassée le {{ subscription.current_period_end[:10] }}.
+                {% endif %}
+                {% if subscription and subscription.manual_block %}
+                    <br>Votre abonnement a été suspendu manuellement par Lushi Foods.
+                {% endif %}
+            {% else %}
+                <strong>Votre abonnement n'est pas actif — veuillez payer pour continuer.</strong>
+                {% if subscription and subscription.current_period_end %}
+                    <br>Échéance dépassée le {{ subscription.current_period_end[:10] }}.
+                {% else %}
+                    <br>Votre espace propriétaire sera accessible dès la confirmation du premier paiement.
+                {% endif %}
+            {% endif %}
+        </div>
+    {% endif %}
+
+    {% if airtel_mode_message %}
+        <div class="note payment-mode-note" role="status">
+            {{ airtel_mode_message }}
+        </div>
+    {% endif %}
+
+    {% if is_owner %}
+        <section class="prem-panel fx-reveal" aria-labelledby="situation-title">
+            <header class="panel-head">
+                <div>
+                    <p class="eyebrow"><span class="eyebrow-mark">//</span> Situation</p>
+                    <h2 id="situation-title">Mon abonnement</h2>
+                </div>
+                {% if state %}
+                    <span class="status-badge status-{{ 'delivered' if active_subscription else ('pending' if state in ('renewal_due', 'payment_pending') else 'cancelled') }}">
+                        {{ SUBSCRIPTION_STATE_LABELS.get(state, state) if active_subscription else ('Actif' if active_subscription else ('Bloqué' if state == 'blocked' else 'Inactif')) }}
+                    </span>
+                {% endif %}
+            </header>
+            {% if subscription %}
+                <p>
+                    <strong>Formule {{ plan.name if plan else 'Standard' }}</strong>
+                    {% if plan %}· {{ plan_price_usd(plan) }} USD / mois <small>({{ plan_price_cdf(plan) }})</small>{% endif %}
+                    {% if subscription.current_period_end %}
+                        · Échéance : <strong>{{ subscription.current_period_end[:10] }}</strong>
+                        {% if block_date and active_subscription %}· renouvellement conseillé avant le {{ block_date.isoformat() }}{% endif %}
+                    {% else %}
+                        · Aucune période active : choisissez une formule et réglez par Airtel Money.
+                    {% endif %}
+                </p>
+                {% if pending_plan and active_subscription %}
+                    <p class="note">
+                        <strong>Changement de formule programmé : {{ pending_plan.name }}.</strong>
+                        {% if subscription.plan_code == 'standard' and pending_plan.code == 'business' %}
+                            Le paiement de {{ plan_price_usd(pending_plan) }} USD couvre une nouvelle période
+                            à partir de la date de paiement, <strong>sans prorata</strong> de la période Standard restante.
+                        {% elif subscription.plan_code == 'business' and pending_plan.code == 'standard' %}
+                            Le passage à Standard s'appliquera au prochain paiement, sans rien supprimer de la période Business en cours.
+                        {% endif %}
+                    </p>
+                {% endif %}
+            {% endif %}
+            {% if not active_subscription %}
+                <p class="note">
+                    Tant que votre abonnement n'est pas actif, l'espace propriétaire et la création de
+                    restaurant restent bloqués. Vous accédez uniquement à cette page, aux réglages,
+                    au partage et à la déconnexion.
+                </p>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    <section class="prem-panel fx-reveal" aria-labelledby="formules-title" style="margin-top:1rem">
+        <header class="panel-head">
+            <div>
+                <p class="eyebrow"><span class="eyebrow-mark">//</span> Formules</p>
+                <h2 id="formules-title">Choisir ma formule</h2>
+            </div>
+        </header>
+        <div class="plan-grid">
+            <article class="plan-card {{ 'selected' if selected_code == 'client' else '' }}">
+                <span class="plan-badge">Gratuit</span>
+                <h3 class="plan-name">Client (gratuit)</h3>
+                <p class="plan-price">Gratuit <small>sans abonnement</small></p>
+                <ul class="plan-features">
+                    {% for feature in CLIENT_FEATURES %}
+                        <li>{{ feature }}</li>
+                    {% endfor %}
+                </ul>
+                {% if is_owner %}
+                    {% if can_switch_client and not has_active_pending %}
+                        <form method="post" action="{{ url_for('subscribe') }}" class="plan-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="action" value="switch_client">
+                            <button class="btn" type="submit">Continuer en Client (gratuit)</button>
+                        </form>
+                    {% else %}
+                        <p class="plan-unavailable">
+                            Indisponible : ce compte propriétaire possède déjà un restaurant ou des
+                            données propriétaire (ou un paiement en attente). La conversion en client
+                            n'est possible que sans aucune donnée propriétaire.
+                        </p>
+                    {% endif %}
+                {% endif %}
+            </article>
+
+            {% for p in plans %}
+                {% set is_business = p.code == 'business' %}
+                {% set is_selected = selected_code == p.code %}
+                <article class="plan-card {{ 'featured' if is_business else '' }} {{ 'selected' if is_selected else '' }}">
+                    {% if is_business %}
+                        <span class="plan-badge badge-featured">Mise en avant</span>
+                    {% elif is_selected %}
+                        <span class="plan-badge">Formule sélectionnée</span>
+                    {% endif %}
+                    <h3 class="plan-name">{{ p.name }}</h3>
+                    <p class="plan-price">{{ plan_price_usd(p) }} USD <small>/ mois</small></p>
+                    <p class="plan-cdf">{{ plan_price_cdf(p) }} / mois <small>(taux fixe 1 USD = 2 200 FC)</small></p>
+                    <ul class="plan-features">
+                        {% for feature in PLAN_FEATURES.get(p.code, []) %}
+                            <li>{{ feature }}</li>
+                        {% endfor %}
+                    </ul>
+                    {% if is_owner %}
+                        {% if is_selected %}
+                            <p class="plan-selected-note">Formule présélectionnée pour votre paiement.</p>
+                        {% elif has_active_pending %}
+                            <p class="plan-unavailable">Paiement en attente : changement de formule indisponible pour le moment.</p>
+                        {% else %}
+                            <form method="post" action="{{ url_for('subscribe') }}" class="plan-form">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="action" value="choose_plan">
+                                <input type="hidden" name="plan_code" value="{{ p.code }}">
+                                <button class="btn {{ 'primary' if is_business else '' }}" type="submit">Choisir {{ p.name }}</button>
+                            </form>
+                        {% endif %}
+                    {% else %}
+                        <p class="plan-selected-note">Connectez-vous en propriétaire pour choisir cette formule.</p>
+                    {% endif %}
+                </article>
+            {% endfor %}
+        </div>
+    </section>
+
+    {% if is_owner %}
+        {% if focus_payment and focus_payment.status == 'pending' %}
+            {% if focus_payment.airtel_mode == 'api' %}
+                <section class="prem-panel payment-step waiting-card fx-reveal" id="payment-waiting"
+                         aria-labelledby="waiting-title" role="status" aria-live="polite"
+                         data-status-url="{{ url_for('subscribe_payment_status', payment_id=focus_payment.id) }}"
+                         data-expires-in="{{ expires_in }}"
+                         data-confirm-url="{{ url_for('owner_dashboard') }}"
+                         data-reload-url="{{ url_for('subscribe') }}">
+                    <header class="panel-head">
+                        <div>
+                            <p class="eyebrow"><span class="eyebrow-mark">//</span> Paiement Airtel Money</p>
+                            <h2 id="waiting-title">En attente de confirmation sur votre téléphone…</h2>
+                        </div>
+                        <span class="payment-spinner" aria-hidden="true"></span>
+                    </header>
+                    <p>
+                        Formule <strong>{{ PLAN_LABELS.get(focus_payment.plan_code, focus_payment.plan_code) }}</strong> ·
+                        Montant <strong>{{ fmt_amount(focus_payment.amount_minor, focus_payment.currency) }}</strong> ·
+                        Numéro <strong>{{ mask_phone(focus_payment.msisdn) }}</strong>
+                    </p>
+                    <p class="muted">
+                        Demande envoyée. Composez votre code secret Airtel Money <strong>uniquement sur votre téléphone</strong>.
+                        Lushi Foods ne vous demandera jamais ce code.
+                    </p>
+                    <p class="payment-countdown" aria-live="polite">
+                        Temps restant : <strong id="payment-countdown">{{ (expires_in // 60) }}:{{ '%02d' % (expires_in % 60) }}</strong>
+                    </p>
+                    <p class="payment-status-msg" id="payment-status-msg">En attente de confirmation sur votre téléphone…</p>
+                    <div class="payment-actions">
+                        <button class="btn primary" type="button" id="payment-check-btn">Vérifier mon paiement</button>
+                        <form method="post" action="{{ url_for('subscribe') }}" class="inline-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="action" value="fallback_manual">
+                            <input type="hidden" name="payment_id" value="{{ focus_payment.id }}">
+                            <button class="btn" type="submit">Payer manuellement</button>
+                        </form>
+                    </div>
+                </section>
+            {% else %}
+                <section class="prem-panel payment-step waiting-card fx-reveal" id="payment-pending-manual"
+                         aria-labelledby="manual-pending-title" role="status">
+                    <header class="panel-head">
+                        <div>
+                            <p class="eyebrow"><span class="eyebrow-mark">//</span> Paiement Airtel Money</p>
+                            <h2 id="manual-pending-title">Paiement en attente de confirmation</h2>
+                        </div>
+                        <span class="status-badge status-pending">En attente</span>
+                    </header>
+                    <p>
+                        Formule <strong>{{ PLAN_LABELS.get(focus_payment.plan_code, focus_payment.plan_code) }}</strong> ·
+                        Montant <strong>{{ fmt_amount(focus_payment.amount_minor, focus_payment.currency) }}</strong>
+                    </p>
+                    <p class="muted">
+                        Numéro Airtel Money : <strong>{{ mask_phone(focus_payment.msisdn) }}</strong> ·
+                        Identifiant de transaction : <strong>{{ focus_payment.provider_reference or focus_payment.reference }}</strong> ·
+                        Date : <strong>{{ focus_payment.paid_at }}</strong>
+                    </p>
+                    <p class="note">
+                        Votre paiement est en attente de confirmation par l'administrateur Lushi Foods.
+                        Votre abonnement sera activé dès sa confirmation.
+                    </p>
+                    <p>
+                        <a class="btn primary" href="{{ url_for('subscribe', payment=focus_payment.id) }}">Vérifier mon paiement</a>
+                    </p>
+                </section>
+            {% endif %}
+        {% elif focus_payment and focus_payment.status in ('expired', 'rejected') %}
+            <section class="prem-panel payment-step failed-card fx-reveal" aria-labelledby="failed-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Paiement Airtel Money</p>
+                        <h2 id="failed-title">
+                            {% if focus_payment.status == 'expired' %}
+                                Délai dépassé
+                            {% else %}
+                                Paiement non abouti
+                            {% endif %}
+                        </h2>
+                    </div>
+                    <span class="status-badge status-cancelled">{{ PAYMENT_STATUS_LABELS.get(focus_payment.status, focus_payment.status) }}</span>
+                </header>
+                <p>
+                    {% if focus_payment.status == 'expired' %}
+                        La demande de paiement Airtel Money a expiré sans confirmation. Aucun montant n'a été débité par Lushi Foods.
+                    {% else %}
+                        Le paiement Airtel Money a échoué ou a été refusé. Vous pouvez réessayer ou payer manuellement.
+                    {% endif %}
+                </p>
+                <div class="payment-actions">
+                    <a class="btn primary" href="{{ url_for('subscribe') }}">Réessayer</a>
+                    <form method="post" action="{{ url_for('subscribe') }}" class="inline-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="fallback_manual">
+                        <input type="hidden" name="payment_id" value="{{ focus_payment.id }}">
+                        <button class="btn" type="submit">Payer manuellement</button>
+                    </form>
+                </div>
+            </section>
+        {% elif manual_step %}
+            <section class="prem-panel payment-step manual-step fx-reveal" aria-labelledby="pay-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Étape de paiement</p>
+                        <h2 id="pay-title">Payer avec Airtel Money</h2>
+                    </div>
+                    <span class="mode-pill">Airtel Money · manuel</span>
+                </header>
+                <div class="payment-recap">
+                    <p>
+                        <span class="muted">Formule</span>
+                        <strong>{{ selected_plan.name if selected_plan else 'Standard' }}</strong>
+                    </p>
+                    <p>
+                        <span class="muted">Montant</span>
+                        <strong>{{ amount_display }}</strong>
+                        {% if selected_plan %}
+                            <small>({{ plan_price_usd(selected_plan) }} USD / mois)</small>
+                        {% endif %}
+                    </p>
+                </div>
+                <div class="manual-instructions">
+                    <h3>1. Payez sur Airtel Money</h3>
+                    {% if settings.airtel_money_number %}
+                        <p>Numéro Airtel Money / code marchand : <strong class="airtel-number">{{ settings.airtel_money_number }}</strong></p>
+                    {% else %}
+                        <p class="note">Le numéro Airtel Money n'est pas encore configuré par l'administrateur Lushi Foods. Contactez Lushi Foods avant de payer.</p>
+                    {% endif %}
+                    {% if settings.payment_instructions %}
+                        <div class="note instructions-text">{{ settings.payment_instructions }}</div>
+                    {% else %}
+                        <p class="muted">Suivez les instructions communiquées par Lushi Foods pour effectuer le transfert du montant exact.</p>
+                    {% endif %}
+                    <p class="muted">
+                        Lushi Foods ne vous demandera jamais votre code secret Airtel Money :
+                        saisissez-le uniquement sur votre téléphone.
+                    </p>
+                </div>
+                <h3>2. J'ai payé sur Airtel Money</h3>
+                <form method="post" action="{{ url_for('subscribe') }}" class="payment-form" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="declare_manual">
+                    <label>
+                        Numéro Airtel Money utilisé
+                        <input type="tel" name="msisdn" required
+                               value="{{ manual_msisdn or (current_user.phone if current_user else '') }}"
+                               placeholder="+243 812 345 678" autocomplete="tel">
+                    </label>
+                    <label>
+                        Identifiant de transaction reçu par SMS
+                        <input type="text" name="transaction_id" maxlength="120" required
+                               placeholder="Ex. identifiant du SMS Airtel Money">
+                    </label>
+                    <label>
+                        Date du paiement
+                        <input type="date" name="paid_at" value="{{ today.isoformat() if today else '' }}" required>
+                    </label>
+                    <p class="field-hint muted">
+                        Montant à payer : <strong>{{ amount_display }}</strong> (calculé par Lushi Foods pour la formule choisie).
+                    </p>
+                    <button class="btn primary pay-airtel-btn" type="submit">Payer avec Airtel Money</button>
+                </form>
+                <p class="muted"><a href="{{ url_for('subscribe') }}">Annuler et revenir au choix de la formule</a></p>
+            </section>
+        {% else %}
+            <section class="prem-panel payment-step fx-reveal" aria-labelledby="pay-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Étape de paiement</p>
+                        <h2 id="pay-title">Payer avec Airtel Money</h2>
+                    </div>
+                    <span class="mode-pill">
+                        Airtel Money · {{ 'automatique (USSD)' if airtel_mode == 'api' else 'manuel' }}
+                    </span>
+                </header>
+                <div class="payment-recap">
+                    <p>
+                        <span class="muted">Formule</span>
+                        <strong>{{ selected_plan.name if selected_plan else 'Standard' }}</strong>
+                    </p>
+                    <p>
+                        <span class="muted">Montant</span>
+                        <strong>{{ amount_display }}</strong>
+                        {% if selected_plan %}
+                            <small>({{ plan_price_usd(selected_plan) }} USD / mois)</small>
+                        {% endif %}
+                    </p>
+                </div>
+                {% if airtel_mode == 'api' %}
+                    <p class="muted">
+                        Saisissez votre numéro Airtel Money : vous recevrez une demande de paiement sur
+                        votre téléphone. Confirmez-la avec votre code secret <strong>uniquement sur votre téléphone</strong>.
+                    </p>
+                {% else %}
+                    <p class="muted">
+                        Cliquez sur « Payer avec Airtel Money » pour afficher le numéro Airtel Money
+                        et déclarer votre paiement reçu par SMS.
+                    </p>
+                {% endif %}
+                <form method="post" action="{{ url_for('subscribe') }}" class="payment-form" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="pay_airtel">
+                    <label>
+                        Numéro Airtel Money
+                        <input type="tel" name="msisdn" required
+                               value="{{ current_user.phone if current_user else '' }}"
+                               placeholder="+243 812 345 678" autocomplete="tel">
+                    </label>
+                    <button class="btn primary pay-airtel-btn" type="submit">Payer avec Airtel Money</button>
+                </form>
+                <p class="field-hint muted">
+                    Vous avez déjà payé ? Cliquez sur « Payer avec Airtel Money » puis sur « J'ai payé »
+                    pour envoyer votre identifiant de transaction.
+                </p>
+            </section>
+        {% endif %}
+
+        {% if last_payments %}
+            <section class="prem-panel fx-reveal" style="margin-top:1rem" aria-labelledby="historique-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Historique</p>
+                        <h2 id="historique-title">Mes derniers paiements</h2>
+                    </div>
+                </header>
+                <ul class="notif-list">
+                    {% for p in last_payments %}
+                        <li class="notif-item">
+                            <span>{{ p.paid_at }}</span>
+                            <span>{{ '%.2f' | format(p.amount_minor / 100) ~ ' USD' if p.currency == 'USD' else (p.amount_minor | string) ~ ' CDF' }}</span>
+                            <span class="muted">
+                                {% if p.airtel_mode %}
+                                    {{ AIRTEL_MODE_LABELS.get(p.airtel_mode, p.airtel_mode) }}
+                                {% else %}
+                                    {{ PAYMENT_MODES.get(p.mode, p.mode) }}
+                                {% endif %}
+                            </span>
+                            <span class="status-badge status-{{ 'delivered' if p.status == 'confirmed' else ('pending' if p.status == 'pending' else 'cancelled') }}">
+                                {{ PAYMENT_STATUS_LABELS.get(p.status, p.status) }}
+                            </span>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
+    {% else %}
+        <section class="prem-panel fx-reveal" style="margin-top:1rem">
+            <p class="note">
+                Connectez-vous avec un compte propriétaire pour payer votre abonnement par Airtel Money.
+            </p>
+            <p>
+                <a class="btn primary" href="{{ url_for('login', next='/subscribe') }}">Se connecter</a>
+            </p>
+        </section>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if current_user and current_user.role == ROLE_OWNER and focus_payment and focus_payment.status == 'pending' and focus_payment.airtel_mode == 'api' %}
+<script>
+(function () {
+    var box = document.getElementById('payment-waiting');
+    if (!box) return;
+    var statusUrl = box.dataset.statusUrl;
+    var countdownEl = document.getElementById('payment-countdown');
+    var messageEl = document.getElementById('payment-status-msg');
+    var checkBtn = document.getElementById('payment-check-btn');
+    var expiresIn = parseInt(box.dataset.expiresIn || '0', 10) || 0;
+    var polling = false;
+    var finished = false;
+
+    function renderCountdown(seconds) {
+        if (!countdownEl) return;
+        seconds = Math.max(0, seconds);
+        var m = Math.floor(seconds / 60);
+        var s = seconds % 60;
+        countdownEl.textContent = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function stopTimers() {
+        if (countdownTimer) clearInterval(countdownTimer);
+        if (pollTimer) clearInterval(pollTimer);
+    }
+
+    var countdownTimer = setInterval(function () {
+        expiresIn = Math.max(0, expiresIn - 1);
+        renderCountdown(expiresIn);
+        if (expiresIn <= 0) poll(true);
+    }, 1000);
+
+    var pollTimer = setInterval(function () { poll(false); }, 4000);
+
+    function poll(manual) {
+        if (polling || finished) return;
+        polling = true;
+        if (manual && messageEl) messageEl.textContent = 'Vérification du paiement…';
+        fetch(statusUrl, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+            .then(function (response) { return response.json(); })
+            .then(function (data) {
+                polling = false;
+                if (data && data.redirect_url) {
+                    finished = true;
+                    stopTimers();
+                    box.classList.add('is-success');
+                    if (messageEl) messageEl.textContent = data.message || 'Paiement confirmé !';
+                    window.location.href = data.redirect_url;
+                    return;
+                }
+                if (data && data.status && data.status !== 'pending') {
+                    finished = true;
+                    stopTimers();
+                    box.classList.add('is-failed');
+                    if (messageEl) messageEl.textContent = data.message || data.status_label || '';
+                    window.setTimeout(function () { window.location.reload(); }, 1200);
+                    return;
+                }
+                if (data && typeof data.expires_in === 'number') {
+                    expiresIn = data.expires_in;
+                    renderCountdown(expiresIn);
+                }
+                if (messageEl) messageEl.textContent = (data && data.message) || 'En attente de confirmation sur votre téléphone…';
+            })
+            .catch(function () {
+                polling = false;
+                if (messageEl) messageEl.textContent = 'Vérification momentanément indisponible. Vous pouvez réessayer.';
+            });
+    }
+
+    if (checkBtn) {
+        checkBtn.addEventListener('click', function () { poll(true); });
+    }
+    renderCountdown(expiresIn);
+})();
+</script>
+{% endif %}
+{% endblock %}

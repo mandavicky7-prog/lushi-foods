@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Modifier le restaurant — {{ restaurant.name }}{% endblock %}
+{% block content %}
+    <h1>Modifier le restaurant</h1>
+    <p class="muted">Restaurant : <strong>{{ restaurant.name }}</strong></p>
+
+    <form method="post" class="form" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Nom du restaurant *
+            <input type="text" name="name" value="{{ form.get('name', '') }}" required>
+        </label>
+        <label>Adresse *
+            <input type="text" name="address" value="{{ form.get('address', '') }}" required>
+        </label>
+        <label>Nom du propriétaire
+            <input type="text" name="owner_name" value="{{ form.get('owner_name', '') }}">
+        </label>
+        <label>Téléphone du propriétaire *
+            <input type="tel" name="owner_phone" value="{{ form.get('owner_phone', '') }}"
+                   placeholder="+243 812 345 678" required>
+        </label>
+
+        <fieldset class="customer">
+            <legend>Position sur la carte</legend>
+            <p class="muted">Si le restaurant a déjà une adresse Google Maps, collez son lien.
+                Sinon, activez la localisation pour créer sa position.</p>
+            <label>Adresse Google Maps
+                <input type="text" name="maps_address"
+                       placeholder="https://maps.app.goo.gl/… ou -4.327580, 15.313570">
+            </label>
+            <label>Latitude
+                <input type="number" step="any" min="-90" max="90" name="latitude" id="loc-lat"
+                       value="{{ form.get('latitude', '') }}" placeholder="-4.327580">
+            </label>
+            <label>Longitude
+                <input type="number" step="any" min="-180" max="180" name="longitude" id="loc-lng"
+                       value="{{ form.get('longitude', '') }}" placeholder="15.313570">
+            </label>
+            <button class="btn" type="button" id="geo-btn">Utiliser ma position actuelle</button>
+            <p class="muted" id="geo-msg" hidden></p>
+        </fieldset>
+
+        <button class="btn primary" type="submit">Enregistrer</button>
+    </form>
+    <p class="muted">
+        <a href="{{ url_for('restaurant_map', restaurant_id=restaurant.id) }}">Voir la carte</a>
+        · <a href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">← Retour au restaurant</a>
+    </p>
+    <script src="{{ url_for('static', filename='location.js') }}" defer></script>
+{% endblock %}

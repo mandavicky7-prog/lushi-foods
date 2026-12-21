@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}{% if menu_item %}Modifier le plat{% else %}Ajouter un plat{% endif %} — {{ restaurant.name }}{% endblock %}
+{% block content %}
+    <h1>{% if menu_item %}Modifier le plat{% else %}Ajouter un plat{% endif %}</h1>
+    <p class="muted">Restaurant : <strong>{{ restaurant.name }}</strong></p>
+
+    {% if menu_item and menu_item.image_filename %}
+        <p class="row">
+            <img class="thumb" src="{{ url_for('menu_item_image', item_id=menu_item.id) }}" alt="{{ menu_item.name }}">
+            <span class="muted">Image actuelle (remplacée si vous en envoyez une nouvelle).</span>
+        </p>
+    {% endif %}
+
+    <div class="menu-editor-layout">
+    <form method="post" class="form menu-editor-form" enctype="multipart/form-data" novalidate
+          data-menu-editor>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Nom du plat *
+            <input type="text" name="name" value="{{ form.get('name', '') }}" required
+                   data-preview="name">
+        </label>
+        <label>Description<input type="text" name="description" value="{{ form.get('description', '') }}"></label>
+        <label>Catégorie
+            {% set selected_category = form.get('category', 'Plats') %}
+            <select name="category" class="js-select" data-preview="category">
+                {% for category in menu_categories %}
+                    <option value="{{ category }}" {{ 'selected' if selected_category == category else '' }}>{{ category }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Prix ({{ current_currency }}) *
+            <input type="number" name="price" min="0" step="0.01" value="{{ form.get('price', '') }}"
+                   placeholder="9.99" required data-preview="price">
+            <small>Saisissez le prix dans la devise affichée ({{ current_currency }}) : il est enregistré tel quel, sans perte d'arrondi (1 USD = {{ usd_to_cdf }} CDF).</small>
+        </label>
+        <label>Image du plat
+            <input type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif">
+            <small>PNG, JPG, JPEG, WEBP ou GIF — 5 Mo max.</small>
+        </label>
+
+        <fieldset class="option-editor">
+            <legend>Tailles (optionnel)</legend>
+            <p class="muted">Laissez vide si le plat n'a pas de taille. La première taille est celle par défaut.</p>
+            <div class="option-list" data-option-list="size">
+                {% for s in sizes %}
+                    <div class="option-row" data-option-row>
+                        <input type="text" name="size_label" value="{{ s.label }}"
+                               placeholder="Libellé (ex. Grande)" aria-label="Libellé de la taille">
+                        <input type="text" name="size_detail" value="{{ s.detail }}"
+                               placeholder="Détail (ex. 26 cm)" aria-label="Détail de la taille">
+                        <input type="number" name="size_price" min="0" step="0.01" value="{{ s.price }}"
+                               placeholder="Supplément" aria-label="Supplément de prix">
+                        <select name="size_price_currency" aria-label="Devise du supplément">
+                            {% for code in currencies %}
+                                <option value="{{ code }}" {{ 'selected' if s.currency == code else '' }}>{{ code }}</option>
+                            {% endfor %}
+                        </select>
+                        <button class="btn ghost" type="button" data-remove-row>Supprimer</button>
+                    </div>
+                {% endfor %}
+            </div>
+            <button class="btn" type="button" data-add-row="size">+ Ajouter une taille</button>
+        </fieldset>
+
+        <fieldset class="option-editor">
+            <legend>Ingrédients / suppléments (optionnel)</legend>
+            <p class="muted">Chaque ingrédient coché par le client s'ajoute au prix. Image facultative.</p>
+            <div class="option-list" data-option-list="extra">
+                {% for e in extras %}
+                    <div class="option-row option-row-extra" data-option-row>
+                        <input type="hidden" name="extra_id" value="{{ e.id or '' }}">
+                        {% if e.image %}<img class="thumb" src="{{ url_for('menu_extra_image', extra_id=e.id) }}" alt="">{% endif %}
+                        <input type="text" name="extra_name" value="{{ e.name }}"
+                               placeholder="Ingrédient (ex. Fromage)" aria-label="Nom de l'ingrédient">
+                        <input type="number" name="extra_price" min="0" step="0.01" value="{{ e.price }}"
+                               placeholder="Supplément" aria-label="Supplément de prix">
+                        <select name="extra_price_currency" aria-label="Devise du supplément">
+                            {% for code in currencies %}
+                                <option value="{{ code }}" {{ 'selected' if e.currency == code else '' }}>{{ code }}</option>
+                            {% endfor %}
+                        </select>
+                        <input type="file" name="extra_image" accept="image/png,image/jpeg,image/webp,image/gif"
+                               aria-label="Image de l'ingrédient">
+                        {% if e.image %}
+                            <label class="inline-check"><input type="checkbox" name="extra_remove_image" value="{{ e.id }}"> Retirer l'image</label>
+                        {% endif %}
+                        <button class="btn ghost" type="button" data-remove-row>Supprimer</button>
+                    </div>
+                {% endfor %}
+            </div>
+            <button class="btn" type="button" data-add-row="extra">+ Ajouter un ingrédient</button>
+        </fieldset>
+
+        <button class="btn primary" type="submit">{% if menu_item %}Enregistrer les modifications{% else %}Ajouter le plat{% endif %}</button>
+    </form>
+
+    <aside class="preview-card" aria-label="Aperçu du plat">
+        <p class="eyebrow"><span class="eyebrow-mark">//</span> Aperçu</p>
+        <div class="preview-media">
+            {% if menu_item and menu_item.image_filename %}
+                <img id="preview-image" src="{{ url_for('menu_item_image', item_id=menu_item.id) }}" alt="">
+            {% else %}
+                <img id="preview-image" src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="">
+            {% endif %}
+        </div>
+        <h3 id="preview-name">{{ form.get('name', 'Nom du plat') or 'Nom du plat' }}</h3>
+        <p class="muted" id="preview-category">{{ form.get('category', 'Plats') }}</p>
+        <p class="preview-price"><span id="preview-price">{{ form.get('price', '0') }}</span> {{ currency_symbol }}</p>
+        <ul class="preview-options" id="preview-sizes">
+            {% for s in sizes %}<li>Taille : {{ s.label }}{% if s.price %} (+{{ s.price }} {{ s.currency }}){% endif %}</li>{% endfor %}
+        </ul>
+        <ul class="preview-options" id="preview-extras">
+            {% for e in extras %}<li>+ {{ e.name }}{% if e.price %} ({{ e.price }} {{ e.currency }}){% endif %}</li>{% endfor %}
+        </ul>
+    </aside>
+    </div>
+
+    <p class="muted"><a href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">← Retour au restaurant</a></p>
+{% endblock %}
+{% block scripts %}
+    <script src="{{ url_for('static', filename='js/menu-editor.js') }}" defer></script>
+{% endblock %}

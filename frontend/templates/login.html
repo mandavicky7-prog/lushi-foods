@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Connexion — Lushi Foods{% endblock %}
+{% block content %}
+    <h1>Connexion</h1>
+    <form method="post" class="form" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if request.args.get('next') or form.get('next') %}
+            <input type="hidden" name="next" value="{{ request.args.get('next') or form.get('next') }}">
+        {% endif %}
+        <label>
+            Email *
+            <input type="email" name="email" value="{{ form.get('email', '') }}" required>
+        </label>
+        <label>
+            Mot de passe *
+            <input type="password" name="password" required>
+        </label>
+        <button class="btn primary" type="submit">Se connecter</button>
+    </form>
+    <p class="muted">Pas encore de compte ? <a href="{{ url_for('register') }}">Créer un compte</a></p>
+{% endblock %}

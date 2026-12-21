@@ -1,0 +1,318 @@
+{% extends "base.html" %}
+{% block title %}Espace propriétaire — Lushi Foods{% endblock %}
+{% block content %}
+{% set en_attente = orders | selectattr('status', 'equalto', 'pending') | list | length %}
+{% set en_preparation = orders | selectattr('status', 'equalto', 'preparing') | list | length %}
+{% set livrees = orders | selectattr('status', 'equalto', 'delivered') | list | length %}
+{% set abonnement_actif = restaurants | selectattr('subscription_status', 'equalto', 'active') | list | length %}
+{% set resto = restaurants[0] if restaurants else none %}
+
+<div class="prem-owner">
+    <header class="owner-head fx-reveal">
+        <p class="eyebrow"><span class="eyebrow-mark">//</span> Espace propriétaire</p>
+        <div class="owner-head-row">
+            <h1>{{ resto.name if resto else 'Mon espace' }}</h1>
+            {% if resto %}
+                <a class="prem-btn" href="{{ url_for('add_menu_item', restaurant_id=resto.id) }}">+ Ajouter un plat</a>
+            {% else %}
+                <a class="prem-btn" href="{{ url_for('create_restaurant') }}">+ Créer mon restaurant</a>
+            {% endif %}
+        </div>
+        <p class="muted">
+            Abonnement propriétaire : formule <strong>{{ sub_plan.name if sub_plan else 'Standard' }}</strong>
+            {% if sub_plan %}({{ plan_price_usd(sub_plan) }} USD / mois){% endif %}
+            · {{ restaurant_count }} / {{ max_restaurants if max_restaurants is not none else '∞' }} restaurant(s)
+            · clients gratuits.
+        </p>
+        <p class="muted">
+            Paiement de l'abonnement par Airtel Money. <a href="{{ url_for('subscribe') }}">Gérer mon abonnement</a>
+        </p>
+    </header>
+
+    {% if limit_reached %}
+        <div class="flash error limit-banner" role="alert" style="margin-bottom:1rem">
+            <strong>Limite de restaurants atteinte</strong> : votre formule
+            {{ sub_plan.name if sub_plan else 'Standard' }} permet au maximum
+            {{ max_restaurants }} restaurant(s).
+            <form method="post" action="{{ url_for('subscribe') }}" class="inline-form" style="margin-top:0.5rem">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="choose_plan">
+                <input type="hidden" name="plan_code" value="business">
+                <button class="btn primary" type="submit">Passer à Business</button>
+            </form>
+        </div>
+    {% endif %}
+
+    {% if pending_plan %}
+        <div class="note" role="status" style="margin-bottom:1rem">
+            Changement de formule prévu : <strong>{{ pending_plan.name }}</strong>
+            {% if subscription.plan_code == 'standard' and pending_plan.code == 'business' %}
+                — nouveau paiement au tarif Business pour une nouvelle période à partir de la date de paiement, sans prorata.
+            {% elif subscription.plan_code == 'business' and pending_plan.code == 'standard' %}
+                — s'appliquera au prochain paiement, sans supprimer la période Business en cours.
+            {% endif %}
+        </div>
+    {% endif %}
+
+    {% if sub_state and sub_state != 'active' %}
+        {% if sub_state == 'blocked' %}
+            <div class="flash error" role="alert" style="margin-bottom:1rem">
+                <strong>Votre abonnement est suspendu — veuillez payer pour continuer.</strong>
+                {% if sub_end %}<br>Échéance dépassée le {{ sub_end.isoformat() }}.{% endif %}
+                <a class="prem-link small" href="{{ url_for('subscribe') }}">Régulariser mon abonnement</a>
+            </div>
+        {% elif sub_days_left is not none and sub_days_left <= 0 %}
+            <div class="flash error" role="status" style="margin-bottom:1rem">
+                <strong>En retard, blocage le {{ block_date.isoformat() if block_date else '—' }}.</strong>
+                <br>Votre abonnement {{ sub_plan.name if sub_plan else '' }} est échu depuis le {{ sub_end.isoformat() }}.
+                <a class="prem-link small" href="{{ url_for('subscribe') }}">Payer maintenant</a>
+            </div>
+        {% elif sub_state == 'renewal_due' %}
+            <div class="note" role="status" style="margin-bottom:1rem">
+                <strong>Abonnement à renouveler dans {{ sub_days_left if sub_days_left is not none else 0 }} jour(s).</strong>
+                {% if block_date %}Blocage le {{ block_date.isoformat() }}.{% endif %}
+                <a class="prem-link small" href="{{ url_for('subscribe') }}">Gérer mon abonnement</a>
+            </div>
+        {% elif sub_state == 'payment_pending' %}
+            <div class="note" role="status" style="margin-bottom:1rem">
+                Paiement en attente de confirmation par Lushi Foods.
+                {% if sub_end %}Échéance actuelle : {{ sub_end.isoformat() }}.{% endif %}
+            </div>
+        {% elif sub_state == 'late' %}
+            <div class="flash error" role="status" style="margin-bottom:1rem">
+                <strong>Abonnement en retard{% if block_date %} — blocage le {{ block_date.isoformat() }}{% endif %}.</strong>
+                <a class="prem-link small" href="{{ url_for('subscribe') }}">Régulariser</a>
+            </div>
+        {% endif %}
+    {% endif %}
+
+    <div class="stat-grid">
+        <article class="stat-card fx-reveal" style="--i:0">
+            <p class="stat-label">En attente</p>
+            <p class="stat-value" data-count="{{ en_attente }}">{{ en_attente }}</p>
+        </article>
+        <article class="stat-card fx-reveal" style="--i:1">
+            <p class="stat-label">En préparation</p>
+            <p class="stat-value" data-count="{{ en_preparation }}">{{ en_preparation }}</p>
+        </article>
+        <article class="stat-card fx-reveal" style="--i:2">
+            <p class="stat-label">Livrées</p>
+            <p class="stat-value" data-count="{{ livrees }}">{{ livrees }}</p>
+        </article>
+        <article class="stat-card fx-reveal" style="--i:3">
+            <p class="stat-label">Abonnement</p>
+            <p class="stat-value stat-sub">{{ SUBSCRIPTION_PRICE_USD }} <small>{{ SUBSCRIPTION_CURRENCY }} / {{ SUBSCRIPTION_PERIOD }}</small></p>
+            <span class="status-badge {{ 'status-delivered' if abonnement_actif else 'status-cancelled' }}">{{ 'Actif' if abonnement_actif else 'Inactif' }}</span>
+        </article>
+    </div>
+
+    {% if not restaurants %}
+        <section class="prem-panel owner-empty fx-reveal">
+            <p class="eyebrow"><span class="eyebrow-mark">//</span> Démarrage</p>
+            <h2>Vous n'avez pas encore de restaurant</h2>
+            <p class="muted">Créez votre restaurant pour ajouter des plats, recevoir des commandes
+                et activer votre abonnement.</p>
+            <p><a class="prem-btn" href="{{ url_for('create_restaurant') }}">+ Créer mon restaurant</a></p>
+        </section>
+    {% endif %}
+
+    <div class="owner-layout">
+        <section class="prem-panel owner-orders fx-reveal" aria-labelledby="orders-title">
+            <header class="panel-head">
+                <div>
+                    <p class="eyebrow"><span class="eyebrow-mark">//</span> Commandes</p>
+                    <h2 id="orders-title">Commandes récentes</h2>
+                </div>
+                <span class="panel-count">{{ orders | length }}</span>
+            </header>
+
+            {% if orders %}
+                <div class="order-list">
+                    {% for o in orders %}
+                        <article class="order-row fx-reveal" style="--i:{{ loop.index0 }}">
+                            <div class="order-top">
+                                <span class="order-num">F-{{ '%06d' | format(o.id) }}</span>
+                                <span class="status-badge status-{{ o.status }}">{{ order_statuses.get(o.status, o.status) }}</span>
+                                <span class="order-total">{{ o.total_amount | money_cur(o.currency) }}</span>
+                            </div>
+                            <div class="order-meta">
+                                <span>{{ o.customer_name or '—' }}</span>
+                                <span class="order-sep">·</span>
+                                <span class="muted">{{ o.delivery_address or 'Adresse non renseignée' }}</span>
+                                <span class="order-sep">·</span>
+                                <span class="muted">{{ o.restaurant_name }}</span>
+                                <span class="order-sep">·</span>
+                                <span class="muted">{{ o.created_at }}</span>
+                                <span class="order-currency">{{ o.currency }}</span>
+                            </div>
+                            {% set lignes = order_lines.get(o.id) or [] %}
+                            {% if lignes %}
+                                <ul class="order-lines">
+                                    {% for l in lignes %}
+                                        <li>
+                                            {{ l.quantity }} × {{ l.name }}
+                                            {% if l.size_label or l.extras_label %}
+                                                <small class="muted">
+                                                    {% if l.size_label %}Taille : {{ l.size_label }}{% endif %}
+                                                    {% if l.size_label and l.extras_label %} · {% endif %}
+                                                    {% if l.extras_label %}Ingrédients : {{ l.extras_label }}{% endif %}
+                                                </small>
+                                            {% endif %}
+                                        </li>
+                                    {% endfor %}
+                                </ul>
+                            {% endif %}
+                            <div class="order-actions">
+                                <form method="post" action="{{ url_for('update_order_status', order_id=o.id) }}" class="status-form">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <select name="status" class="js-select" aria-label="Statut de la commande F-{{ '%06d' | format(o.id) }}">
+                                        {% for key, label in order_statuses.items() %}
+                                            <option value="{{ key }}" {{ 'selected' if o.status == key else '' }}>{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                    <button class="btn" type="submit">Mettre à jour</button>
+                                </form>
+                                <form method="post" action="{{ url_for('create_delivery_link', order_id=o.id) }}">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button class="btn" type="submit">Suivi livreur</button>
+                                </form>
+                                {% if o.delivery_token %}<span class="action-note">lien actif</span>{% endif %}
+                                <a class="prem-link small" href="{{ url_for('invoice', order_id=o.id) }}">Facture</a>
+                                <a class="prem-link small" href="{{ url_for('invoice_download_pdf', order_id=o.id) }}">PDF</a>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="prem-empty small">
+                    <img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="">
+                    <p class="muted">Aucune commande pour le moment.</p>
+                </div>
+            {% endif %}
+        </section>
+
+        <aside class="owner-side">
+            <section class="prem-panel fx-reveal" aria-labelledby="dishes-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Catalogue</p>
+                        <h2 id="dishes-title">Mes plats</h2>
+                    </div>
+                    {% if resto %}
+                        <a class="prem-link small" href="{{ url_for('restaurant_images_zip', restaurant_id=resto.id) }}">Export ZIP</a>
+                    {% endif %}
+                </header>
+                {% if dishes %}
+                    <ul class="dish-mini-list">
+                        {% for d in dishes %}
+                            {% set icon = d | food_icon %}
+                            <li class="dish-mini">
+                                <span class="dish-mini-thumb">
+                                    {% if d.image_filename %}
+                                        <img src="{{ url_for('menu_item_image', item_id=d.id) }}" alt="" loading="lazy">
+                                    {% elif icon %}
+                                        <img src="{{ url_for('static', filename=icon) }}" alt="" loading="lazy">
+                                    {% else %}
+                                        <img src="{{ url_for('static', filename=food_icons['assiette']) }}" alt="" loading="lazy">
+                                    {% endif %}
+                                </span>
+                                <span class="dish-mini-body">
+                                    <strong>{{ d.name }}</strong>
+                                    <small class="muted">{{ d.category or 'Autres' }} · {{ d | item_price }}</small>
+                                </span>
+                                <a class="prem-link small" href="{{ url_for('edit_menu_item', item_id=d.id) }}">Modifier</a>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <p class="muted">Aucun plat pour le moment.</p>
+                {% endif %}
+            </section>
+
+            <section class="prem-panel fx-reveal" aria-labelledby="resto-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Fiche</p>
+                        <h2 id="resto-title">Mon restaurant</h2>
+                    </div>
+                    <a class="prem-link small" href="{{ url_for('create_restaurant') }}">+ Ajouter</a>
+                </header>
+                {% if restaurants %}
+                    <ul class="resto-mini-list">
+                        {% for r in restaurants %}
+                            <li class="resto-mini">
+                                <div>
+                                    <strong>{{ r.name }}</strong>
+                                    <p class="muted">{{ r.address }}</p>
+                                    <p class="muted">Tel : {{ r.owner_phone }}</p>
+                                    <p class="muted">Carte :
+                                        {% if r.latitude is not none and r.longitude is not none %}
+                                            position enregistrée · <a href="{{ url_for('restaurant_map', restaurant_id=r.id) }}">voir</a>
+                                        {% else %}
+                                            <span class="status-badge status-pending">position manquante</span>
+                                            <a href="{{ url_for('edit_restaurant', restaurant_id=r.id) }}">Définir ma position</a>
+                                        {% endif %}
+                                    </p>
+                                    <p class="muted">Abonnement :
+                                        {% if r.subscription_status == 'active' %}
+                                            {% set echeance = r.subscription_current_period_end or r.subscription_until %}
+                                            actif{% if echeance %} jusqu'au {{ echeance[:10] }}{% else %} (sans échéance){% endif %}
+                                        {% elif r.subscription_status == 'past_due' %}impayé
+                                        {% elif r.subscription_status == 'canceled' %}annulé
+                                        {% else %}inactif - visible après activation (paiement direct){% endif %}
+                                    </p>
+                                    <div class="row">
+                                        <a class="btn ghost" href="{{ url_for('restaurant', restaurant_id=r.id) }}">Gérer / voir</a>
+                                        <a class="btn ghost" href="{{ url_for('edit_restaurant', restaurant_id=r.id) }}">Modifier</a>
+                                        {% if r.subscription_status != 'active' %}
+                                            <a class="btn" href="{{ url_for('subscribe') }}">Activer l'abonnement</a>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                    <p class="danger-row">
+                        <a class="btn ghost danger" href="{{ url_for('delete_restaurant_account') }}">Supprimer mon restaurant</a>
+                    </p>
+                {% else %}
+                    <p class="muted">Aucun restaurant.</p>
+                {% endif %}
+            </section>
+
+            <section class="prem-panel fx-reveal" aria-labelledby="notif-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Factures</p>
+                        <h2 id="notif-title">Notifications de facture
+                            {% if unread_notifications %}<span class="count-pill">{{ unread_notifications }}</span>{% endif %}
+                        </h2>
+                    </div>
+                </header>
+                {% if notifications %}
+                    <ul class="notif-list">
+                        {% for n in notifications %}
+                            <li class="notif-item {{ 'is-unread' if not n.read_at }}">
+                                <a href="{{ url_for('invoice', order_id=n.order_id) }}">F-{{ '%06d' | format(n.order_id) }}</a>
+                                <span class="muted">{{ n.customer_name or '—' }}</span>
+                                <span class="muted">{{ n.channel }}</span>
+                                <span class="status-badge status-{{ 'delivered' if n.status == 'sent' else ('pending' if n.status == 'pending' else 'cancelled') }}">{{ n.status }}</span>
+                                <span class="muted">{{ n.created_at }}</span>
+                                {% if not n.read_at %}<span class="unread-dot" title="Non lue" aria-label="Non lue"></span>{% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                    {% if unread_notifications %}
+                        <form method="post" action="{{ url_for('mark_notifications_read') }}" class="panel-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button class="btn" type="submit">Tout marquer comme lu</button>
+                        </form>
+                    {% endif %}
+                {% else %}
+                    <p class="muted">Aucune notification de facture pour le moment.</p>
+                {% endif %}
+            </section>
+        </aside>
+    </div>
+</div>
+{% endblock %}

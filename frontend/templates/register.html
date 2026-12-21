@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Créer un compte — Lushi Foods{% endblock %}
+{% block content %}
+    <h1>Créer un compte</h1>
+    {% set selected_choice = form.get('plan_choice') or '' %}
+    {% if not selected_choice %}
+        {% if form.get('role') == ROLE_OWNER and form.get('plan_code') in ('standard', 'business') %}
+            {% set selected_choice = form.get('plan_code') %}
+        {% elif form.get('role') == ROLE_OWNER %}
+            {% set selected_choice = 'standard' %}
+        {% elif form.get('role') == ROLE_CLIENT %}
+            {% set selected_choice = 'client' %}
+        {% else %}
+            {% set selected_choice = 'client' %}
+        {% endif %}
+    {% endif %}
+    <form method="post" class="form register-form" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <fieldset class="plan-choices">
+            <legend>Je m'inscris en tant que…</legend>
+            <div class="plan-grid">
+                <label class="plan-card {{ 'selected' if selected_choice == 'client' else '' }}">
+                    <input type="radio" name="plan_choice" value="client"
+                           {{ 'checked' if selected_choice == 'client' else '' }} required>
+                    <span class="plan-badge">Gratuit</span>
+                    <span class="plan-name">Client (gratuit)</span>
+                    <span class="plan-price">Gratuit <small>sans abonnement</small></span>
+                    <span class="plan-desc">Pour commander auprès des restaurants.</span>
+                    <ul class="plan-features">
+                        {% for feature in CLIENT_FEATURES %}
+                            <li>{{ feature }}</li>
+                        {% endfor %}
+                    </ul>
+                </label>
+
+                {% for p in plans %}
+                    {% set is_business = p.code == 'business' %}
+                    <label class="plan-card {{ 'featured' if is_business else '' }} {{ 'selected' if selected_choice == p.code else '' }}">
+                        <input type="radio" name="plan_choice" value="{{ p.code }}"
+                               {{ 'checked' if selected_choice == p.code else '' }} required>
+                        {% if is_business %}
+                            <span class="plan-badge badge-featured">Mis en avant</span>
+                        {% endif %}
+                        <span class="plan-name">{{ p.name }}</span>
+                        <span class="plan-price">{{ plan_price_usd(p) }} USD <small>/ mois</small></span>
+                        <span class="plan-cdf">{{ plan_price_cdf(p) }} / mois <small>(taux fixe 1 USD = 2 200 FC)</small></span>
+                        <span class="plan-desc">
+                            {% if is_business %}
+                                Pour plusieurs établissements et un espace publicitaire vidéo.
+                            {% else %}
+                                Pour un restaurant et ses commandes.
+                            {% endif %}
+                        </span>
+                        <ul class="plan-features">
+                            {% for feature in PLAN_FEATURES.get(p.code, []) %}
+                                <li>{{ feature }}</li>
+                            {% endfor %}
+                        </ul>
+                        <span class="plan-note">Paiement par Airtel Money après inscription.</span>
+                    </label>
+                {% endfor %}
+            </div>
+            <p class="muted field-hint">Le compte propriétaire est activé dès que le paiement Airtel Money est confirmé.</p>
+        </fieldset>
+
+        <label>
+            Nom
+            <input type="text" name="name" value="{{ form.get('name', '') }}">
+        </label>
+
+        <label>
+            Email *
+            <input type="email" name="email" value="{{ form.get('email', '') }}" required>
+        </label>
+
+        <label>
+            Téléphone
+            <input type="tel" name="phone" value="{{ form.get('phone', '') }}" placeholder="+243 812 345 678">
+        </label>
+
+        <label>
+            Mot de passe * <small>6 caractères minimum</small>
+            <input type="password" name="password" minlength="6" required>
+        </label>
+
+        <fieldset class="customer">
+            <legend>Position sur la carte (optionnel)</legend>
+            <p class="muted">Activez la localisation (ou saisissez les coordonnées) : elle servira
+                à placer votre restaurant sur la carte. Vous pourrez la modifier en enregistrant
+                votre restaurant.</p>
+            <label>Latitude
+                <input type="number" step="any" min="-90" max="90" name="latitude" id="loc-lat"
+                       value="{{ form.get('latitude', '') }}" placeholder="-4.327580">
+            </label>
+            <label>Longitude
+                <input type="number" step="any" min="-180" max="180" name="longitude" id="loc-lng"
+                       value="{{ form.get('longitude', '') }}" placeholder="15.313570">
+            </label>
+            <button class="btn" type="button" id="geo-btn">Utiliser ma position actuelle</button>
+            <p class="muted" id="geo-msg" hidden></p>
+        </fieldset>
+
+        <button class="btn primary" type="submit">Créer mon compte</button>
+    </form>
+    <p class="muted">Déjà un compte ? <a href="{{ url_for('login') }}">Connexion</a></p>
+    <script src="{{ url_for('static', filename='location.js') }}" defer></script>
+    <script>
+    (function () {
+        document.querySelectorAll('.plan-card input[type="radio"]').forEach(function (radio) {
+            radio.addEventListener('change', function () {
+                document.querySelectorAll('.plan-card').forEach(function (card) {
+                    card.classList.toggle('selected', card.contains(radio) && radio.checked);
+                });
+            });
+        });
+    })();
+    </script>
+{% endblock %}

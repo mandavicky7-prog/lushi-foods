@@ -1,0 +1,175 @@
+{% extends "admin_base.html" %}
+{% block title %}Tableau de bord — Administration Lushi Foods{% endblock %}
+{% block content %}
+<div class="admin-head">
+    <div>
+        <p class="admin-eyebrow">// Administration</p>
+        <h1>Tableau de bord</h1>
+        <p class="admin-muted admin-small">Vue agrégée au {{ today.isoformat() }} · aucune donnée de commande ni facture.</p>
+    </div>
+</div>
+
+<div class="admin-stats">
+    <article class="admin-stat">
+        <p class="label">Restaurants actifs</p>
+        <p class="value">{{ active_restaurants }}</p>
+        <p class="sub">sur {{ restaurants_total }} restaurants</p>
+    </article>
+    <article class="admin-stat">
+        <p class="label">Restaurants bloqués</p>
+        <p class="value">{{ blocked_restaurants }}</p>
+        <p class="sub">propriétaire suspendu</p>
+    </article>
+    <article class="admin-stat">
+        <p class="label">Comptes clients</p>
+        <p class="value">{{ clients_total }}</p>
+        <p class="sub">+{{ clients_new_month }} ce mois</p>
+    </article>
+    <article class="admin-stat">
+        <p class="label">Visiteurs aujourd'hui</p>
+        <p class="value">{{ visitors.today_unique }}</p>
+        <p class="sub">{{ visitors.today_views }} pages vues</p>
+    </article>
+    <article class="admin-stat">
+        <p class="label">Visiteurs 7 jours</p>
+        <p class="value">{{ visitors.last7 }}</p>
+        <p class="sub">30 jours : {{ visitors.last30 }}</p>
+    </article>
+    <article class="admin-stat">
+        <p class="label">Encaissé ce mois</p>
+        <p class="value">{{ fmt_usd_cents(revenue.current_month) }}</p>
+        <p class="sub">{{ fmt_usd_cdf(revenue.current_month) }}</p>
+    </article>
+</div>
+
+<div class="admin-grid-2">
+    <section class="admin-panel" aria-labelledby="visitors-title">
+        <div class="admin-panel-head">
+            <div>
+                <p class="admin-eyebrow">// 01. Fréquentation</p>
+                <h2 id="visitors-title">Visiteurs uniques (14 jours)</h2>
+            </div>
+            <span class="admin-muted admin-small">{{ visitors.last30 }} sur 30 jours</span>
+        </div>
+        <div class="admin-chart" role="img" aria-label="Graphique des visiteurs uniques sur les 14 derniers jours">
+            {% for entry in visitors.chart %}
+                <div class="admin-chart-col" title="{{ entry.label }} : {{ entry.unique }} visiteur(s), {{ entry.views }} page(s) vue(s)">
+                    <div class="admin-chart-bar" style="height: {{ entry.height }}%;"></div>
+                    <span class="admin-chart-label">{{ entry.label }}</span>
+                </div>
+            {% endfor %}
+        </div>
+        <p class="admin-muted admin-small" style="margin-top:0.5rem">Comptage anonyme par cookie aléatoire, sans IP ni User-Agent, agrégats quotidiens uniquement.</p>
+    </section>
+
+    <section class="admin-panel" aria-labelledby="revenue-title">
+        <p class="admin-eyebrow">// 02. Abonnements encaissés</p>
+        <h2 id="revenue-title">Argent arrivé</h2>
+        <table class="admin-table">
+            <tbody>
+                <tr><th scope="row">Ce mois</th><td class="num">{{ fmt_usd_cents(revenue.current_month) }}</td><td class="num">{{ fmt_usd_cdf(revenue.current_month) }}</td></tr>
+                <tr><th scope="row">Mois précédent</th><td class="num">{{ fmt_usd_cents(revenue.previous_month) }}</td><td class="num">{{ fmt_usd_cdf(revenue.previous_month) }}</td></tr>
+                <tr><th scope="row">Total</th><td class="num">{{ fmt_usd_cents(revenue.total) }}</td><td class="num">{{ fmt_usd_cdf(revenue.total) }}</td></tr>
+                {% for p in plans %}
+                    <tr>
+                        <th scope="row">Formule {{ p.name }}</th>
+                        <td class="num">{{ fmt_usd_cents(revenue.by_plan.get(p.code, 0)) }}</td>
+                        <td class="num">{{ fmt_usd_cdf(revenue.by_plan.get(p.code, 0)) }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <p class="admin-muted admin-small" style="margin-top:0.5rem">Uniquement les paiements d'abonnement confirmés, jamais le chiffre d'affaires des restaurants.</p>
+    </section>
+</div>
+
+<div class="admin-grid-2" style="margin-top:1rem">
+    <section class="admin-panel" aria-labelledby="plans-title">
+        <p class="admin-eyebrow">// 03. Formules</p>
+        <h2 id="plans-title">Abonnés par formule</h2>
+        <table class="admin-table">
+            <tbody>
+                {% for p in plans %}
+                    <tr>
+                        <th scope="row">{{ p.name }} <span class="admin-muted admin-small">({{ plan_price_usd(p) }} USD / mois)</span></th>
+                        <td class="num">{{ plan_counts.get(p.code, 0) }} propriétaire(s)</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+
+    <section class="admin-panel" aria-labelledby="states-title">
+        <p class="admin-eyebrow">// 04. États</p>
+        <h2 id="states-title">Répartition par état</h2>
+        <table class="admin-table">
+            <tbody>
+                {% for code, label in SUBSCRIPTION_STATE_LABELS.items() %}
+                    <tr>
+                        <th scope="row"><span class="admin-badge state-{{ code }}">{{ label }}</span></th>
+                        <td class="num">{{ states.get(code, 0) }} propriétaire(s)</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+</div>
+
+<section class="admin-panel" style="margin-top:1rem" aria-labelledby="upcoming-title">
+    <div class="admin-panel-head">
+        <div>
+            <p class="admin-eyebrow">// 05. Échéances</p>
+            <h2 id="upcoming-title">Échéances dans les 30 prochains jours</h2>
+        </div>
+        <a class="admin-btn" href="{{ url_for('admin_calendar') }}">Voir le calendrier</a>
+    </div>
+    {% if upcoming %}
+        <div class="admin-table-wrap">
+            <table class="admin-table">
+                <thead>
+                    <tr><th>Propriétaire</th><th>Restaurant</th><th>Formule</th><th>État</th><th>Échéance</th><th></th></tr>
+                </thead>
+                <tbody>
+                    {% for row in upcoming %}
+                        <tr>
+                            <td>{{ row.owner.name or '—' }}<br><span class="admin-muted admin-small">{{ row.owner.email }}</span></td>
+                            <td>{{ row.restaurants | join(', ') if row.restaurants else '—' }}</td>
+                            <td>{{ row.plan.name if row.plan else row.plan_code }}</td>
+                            <td><span class="admin-badge state-{{ row.state }}">{{ row.state_label }}</span></td>
+                            <td>{{ row.period_end.isoformat() }}</td>
+                            <td><a class="admin-btn" href="{{ url_for('admin_subscriptions', owner=row.owner.id) }}">Gérer</a></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="admin-muted">Aucune échéance dans les 30 prochains jours.</p>
+    {% endif %}
+</section>
+
+<section class="admin-panel" aria-labelledby="audit-title">
+    <p class="admin-eyebrow">// 06. Journal</p>
+    <h2 id="audit-title">Dernières actions administrateur</h2>
+    {% if audit_log %}
+        <div class="admin-table-wrap">
+            <table class="admin-table">
+                <thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Propriétaire / abonnement</th><th>Détails</th></tr></thead>
+                <tbody>
+                    {% for entry in audit_log %}
+                        <tr>
+                            <td class="admin-small">{{ entry.created_at }}</td>
+                            <td class="admin-small">{{ entry.admin_email or '—' }}</td>
+                            <td>{{ entry.action }}</td>
+                            <td>{{ entry.owner_name or entry.owner_email or ('#' ~ entry.owner_id if entry.owner_id else '—') }}{% if entry.subscription_id %}<br><span class="admin-muted admin-small">abonnement #{{ entry.subscription_id }}</span>{% endif %}</td>
+                            <td class="admin-small">{{ entry.details or '—' }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="admin-muted">Aucune action enregistrée.</p>
+    {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% if sheet_data and sheet_data['items'] %}
+    <div class="sheet-backdrop" data-sheet-backdrop hidden></div>
+    <section class="compose-sheet" id="compose-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="sheet-title" hidden>
+        <div class="sheet-handle" data-sheet-handle aria-hidden="true"></div>
+        <button class="sheet-close" type="button" data-sheet-close aria-label="Fermer le panneau">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18"/>
+            </svg>
+        </button>
+        <div class="sheet-grid">
+            <div class="sheet-visual">
+                <div class="sheet-image">
+                    <img id="sheet-image" src="" alt="">
+                </div>
+                <div class="sheet-float-layer" id="sheet-float-layer" aria-hidden="true"></div>
+            </div>
+            <div class="sheet-content">
+                <p class="eyebrow"><span class="eyebrow-mark">//</span> Composer</p>
+                <h2 id="sheet-title"></h2>
+                <p class="muted" id="sheet-category"></p>
+
+                <div class="sheet-step" data-sheet-step="sizes">
+                    <p class="eyebrow"><span class="eyebrow-mark">//</span> Étape 1</p>
+                    <h3>Choisis la taille</h3>
+                    <div class="size-tiles" id="sheet-sizes"></div>
+                </div>
+
+                <div class="sheet-step" data-sheet-step="extras">
+                    <p class="eyebrow"><span class="eyebrow-mark">//</span> Étape 2</p>
+                    <h3>Ajoute des ingrédients</h3>
+                    <div class="extra-buttons" id="sheet-extras"></div>
+                </div>
+
+                <div class="sheet-footer">
+                    <div class="qty">
+                        <button type="button" data-qty="-1" aria-label="Diminuer la quantité">−</button>
+                        <output id="sheet-qty-value" aria-live="polite">1</output>
+                        <button type="button" data-qty="1" aria-label="Augmenter la quantité">+</button>
+                    </div>
+                    <p class="sheet-total"><span id="sheet-total">0</span></p>
+                    <button class="prem-btn sheet-add" type="button" id="sheet-add">Ajouter au panier</button>
+                </div>
+
+                <form method="post" action="" id="sheet-fallback" class="sheet-fallback" hidden
+                      data-sheet-fallback>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="item_id" value="">
+                    <input type="hidden" name="size_id" value="">
+                    <input type="hidden" name="qty" value="1">
+                    <div id="sheet-extra-fields"></div>
+                    <button class="btn primary" type="submit">Ajouter au panier</button>
+                </form>
+            </div>
+        </div>
+    </section>
+    <script type="application/json" id="sheet-data">{{ sheet_data | tojson }}</script>
+{% endif %}

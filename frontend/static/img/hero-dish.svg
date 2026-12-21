@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 560" role="img" aria-label="Burger gourmand">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="42%" r="55%">
+      <stop offset="0" stop-color="#ffb066" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ffb066" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bunTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f9bd7c"/>
+      <stop offset="0.6" stop-color="#e5923f"/>
+      <stop offset="1" stop-color="#c97424"/>
+    </linearGradient>
+    <linearGradient id="bunBottom" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eda356"/>
+      <stop offset="1" stop-color="#b9621d"/>
+    </linearGradient>
+    <linearGradient id="patty" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8d4a25"/>
+      <stop offset="1" stop-color="#4c210c"/>
+    </linearGradient>
+    <linearGradient id="cheese" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd977"/>
+      <stop offset="1" stop-color="#f0a51c"/>
+    </linearGradient>
+    <linearGradient id="tomato" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ef5340"/>
+      <stop offset="1" stop-color="#b92a1d"/>
+    </linearGradient>
+    <linearGradient id="carton" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8502f"/>
+      <stop offset="1" stop-color="#b62c14"/>
+    </linearGradient>
+  </defs>
+
+  <ellipse cx="320" cy="250" rx="285" ry="240" fill="url(#glow)"/>
+  <ellipse cx="320" cy="486" rx="235" ry="36" fill="#000" opacity="0.38"/>
+
+  <!-- assiette -->
+  <ellipse cx="320" cy="452" rx="262" ry="46" fill="#1c0f07" opacity="0.8"/>
+  <ellipse cx="320" cy="444" rx="240" ry="40" fill="#3a1d0e"/>
+  <ellipse cx="320" cy="438" rx="212" ry="31" fill="#4c2712"/>
+
+  <!-- frites -->
+  <g transform="translate(96 250) rotate(-11)">
+    <g fill="#f7c24a">
+      <rect x="-6" y="-78" width="15" height="120" rx="6" transform="rotate(-9)"/>
+      <rect x="16" y="-92" width="15" height="134" rx="6" transform="rotate(4)"/>
+      <rect x="38" y="-70" width="15" height="112" rx="6" transform="rotate(12)"/>
+      <rect x="58" y="-96" width="15" height="138" rx="6" transform="rotate(-3)"/>
+      <rect x="80" y="-74" width="15" height="116" rx="6" transform="rotate(8)"/>
+    </g>
+    <g fill="#ffd873">
+      <rect x="16" y="-92" width="5" height="134" rx="2.5"/>
+      <rect x="62" y="-96" width="5" height="138" rx="2.5"/>
+    </g>
+    <path d="M-18 20 L110 20 L96 150 Q46 166 -4 150 Z" fill="url(#carton)"/>
+    <path d="M-14 26 L106 26 L103 52 L-11 52 Z" fill="#ff7a52" opacity="0.55"/>
+    <circle cx="46" cy="98" r="26" fill="#1c0f07" opacity="0.25"/>
+    <text x="46" y="106" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" font-weight="700" fill="#ffe2c4" opacity="0.85">LF</text>
+  </g>
+
+  <!-- burger -->
+  <g>
+    <!-- pain du bas -->
+    <path d="M150 396 Q320 434 490 396 L482 430 Q320 464 158 430 Z" fill="url(#bunBottom)"/>
+    <path d="M168 414 Q320 446 472 414" stroke="#8c4715" stroke-width="3" fill="none" opacity="0.35"/>
+
+    <!-- steak -->
+    <path d="M150 358 Q320 392 490 358 L490 388 Q320 424 150 388 Z" fill="url(#patty)"/>
+    <g fill="#b5673a" opacity="0.55">
+      <circle cx="210" cy="378" r="5"/><circle cx="268" cy="386" r="4"/>
+      <circle cx="330" cy="390" r="5"/><circle cx="392" cy="384" r="4"/>
+      <circle cx="448" cy="376" r="5"/>
+    </g>
+
+    <!-- fromage coulant -->
+    <path d="M146 340 L494 340 L474 366 L446 358 L430 378 L408 360 L386 380 L360 362 L338 380 L312 360 L288 380 L262 362 L240 380 L214 360 L192 378 L170 358 L146 372 Z" fill="url(#cheese)"/>
+    <path d="M146 340 L494 340 L490 350 L150 350 Z" fill="#ffe6a3" opacity="0.6"/>
+
+    <!-- salade -->
+    <path d="M138 330 q26 -24 52 0 q26 -24 52 0 q26 -24 52 0 q26 -24 52 0 q26 -24 52 0 q26 -24 52 0 q26 -24 56 0 l6 16 q-120 -22 -236 0 q-116 22 -236 0 Z" fill="#63ad42"/>
+    <path d="M160 330 q22 -12 44 0 M250 328 q22 -12 44 0 M340 328 q22 -12 44 0 M430 328 q22 -12 44 0" stroke="#3f7d2c" stroke-width="4" fill="none" opacity="0.55"/>
+
+    <!-- tomates -->
+    <path d="M154 312 Q320 340 486 312 L486 326 Q320 354 154 326 Z" fill="url(#tomato)"/>
+    <g fill="#ff7a63" opacity="0.75">
+      <circle cx="210" cy="322" r="4"/><circle cx="286" cy="328" r="4"/>
+      <circle cx="362" cy="328" r="4"/><circle cx="438" cy="320" r="4"/>
+    </g>
+
+    <!-- oignons -->
+    <path d="M160 300 q40 -16 80 0 q40 -16 80 0 q40 -16 80 0 q40 -16 80 0 l0 10 q-160 20 -320 0 Z" fill="#f4e0d0" opacity="0.9"/>
+
+    <!-- pain du haut -->
+    <path d="M150 300 Q150 156 320 156 Q490 156 490 300 Z" fill="url(#bunTop)"/>
+    <path d="M192 274 Q230 198 320 188" stroke="#ffd9a8" stroke-width="12" stroke-linecap="round" fill="none" opacity="0.4"/>
+
+    <!-- graines de sesame -->
+    <g fill="#ffe9c2" opacity="0.95">
+      <ellipse cx="216" cy="240" rx="9" ry="5" transform="rotate(-24 216 240)"/>
+      <ellipse cx="268" cy="214" rx="9" ry="5" transform="rotate(-10 268 214)"/>
+      <ellipse cx="324" cy="204" rx="9" ry="5" transform="rotate(6 324 204)"/>
+      <ellipse cx="380" cy="214" rx="9" ry="5" transform="rotate(16 380 214)"/>
+      <ellipse cx="432" cy="240" rx="9" ry="5" transform="rotate(28 432 240)"/>
+      <ellipse cx="242" cy="270" rx="8" ry="4.5" transform="rotate(-18 242 270)"/>
+      <ellipse cx="298" cy="250" rx="8" ry="4.5" transform="rotate(2 298 250)"/>
+      <ellipse cx="356" cy="250" rx="8" ry="4.5" transform="rotate(10 356 250)"/>
+      <ellipse cx="410" cy="272" rx="8" ry="4.5" transform="rotate(22 410 272)"/>
+    </g>
+  </g>
+</svg>

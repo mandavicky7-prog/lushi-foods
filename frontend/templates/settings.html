@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Paramètres — Lushi Foods{% endblock %}
+{% block content %}
+    <h1>Paramètres</h1>
+
+    <div class="grid">
+        <section class="card">
+            <h2>Devise</h2>
+            <form method="post" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label>
+                    Devise d'affichage des prix
+                    <select name="currency" class="js-select">
+                        {% for code, symbol in currencies.items() %}
+                            <option value="{{ code }}" {{ 'selected' if code == current_currency else '' }}>
+                                {{ code }} ({{ symbol }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <small>Les montants sont convertis automatiquement au taux fixe
+                        <strong>1 USD = {{ usd_to_cdf }} CDF</strong>. L'abonnement propriétaire reste de
+                        {{ SUBSCRIPTION_PRICE_USD }} USD / {{ SUBSCRIPTION_PERIOD }}.</small>
+                </label>
+                <button class="btn primary" type="submit">Enregistrer la devise</button>
+            </form>
+        </section>
+
+        <section class="card">
+            <h2>Thème</h2>
+            <form method="post" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label>
+                    Thème
+                    <select name="theme" class="js-select">
+                        <option value="light" {{ 'selected' if current_theme == 'light' else '' }}>Clair</option>
+                        <option value="dark" {{ 'selected' if current_theme == 'dark' else '' }}>Sombre</option>
+                    </select>
+                    <small>Le thème <strong>sombre</strong> est appliqué par défaut.</small>
+                </label>
+
+                <button class="btn primary" type="submit">Enregistrer le thème</button>
+            </form>
+        </section>
+
+        <section class="card">
+            <h2>Partager l'application</h2>
+            <p class="muted">Faites découvrir Lushi Foods autour de vous.</p>
+            <a class="btn primary" href="{{ url_for('share') }}">Ouvrir la page de partage</a>
+        </section>
+    </div>
+{% endblock %}

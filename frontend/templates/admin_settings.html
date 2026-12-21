@@ -1,0 +1,135 @@
+{% extends "admin_base.html" %}
+{% block title %}Réglages — Administration Lushi Foods{% endblock %}
+{% block content %}
+<div class="admin-head">
+    <div>
+        <p class="admin-eyebrow">// Réglages</p>
+        <h1>Réglages de l'abonnement</h1>
+        <p class="admin-muted admin-small">Formules, délais, instructions de paiement, rappels et journal des actions.</p>
+    </div>
+</div>
+
+<form method="post" action="{{ url_for('admin_settings') }}" class="admin-form admin-panel">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="twilio_present" value="1">
+
+    <section aria-labelledby="plans-settings-title">
+        <p class="admin-eyebrow">// 01. Formules</p>
+        <h2 id="plans-settings-title">Prix des formules (USD / mois)</h2>
+        <div class="admin-form-row">
+            {% for p in plans %}
+                <label class="admin-field">{{ p.name }} (USD)
+                    <input type="text" name="price_{{ p.code }}" inputmode="decimal"
+                           value="{{ plan_price_usd(p) }}" required>
+                </label>
+            {% endfor %}
+        </div>
+        <p class="admin-muted admin-small">
+            Les prix sont aussi convertis en FC au taux fixe 1 USD = 2 200 FC (Standard =
+            33 000 FC, Business = 66 000 FC aux prix par défaut).
+        </p>
+    </section>
+
+    <section aria-labelledby="delays-settings-title">
+        <p class="admin-eyebrow">// 02. Délais</p>
+        <h2 id="delays-settings-title">Durée et préavis</h2>
+        <div class="admin-form-row">
+            <label class="admin-field">Durée d'une période (mois)
+                <input type="number" name="period_months" min="1" max="24" value="{{ settings.period_months }}" required>
+            </label>
+            <label class="admin-field">Délai de grâce par défaut (jours)
+                <input type="number" name="default_grace_days" min="0" max="365" value="{{ settings.default_grace_days }}" required>
+            </label>
+            <label class="admin-field">Préavis avant échéance (jours)
+                <input type="number" name="reminder_days" min="0" max="90" value="{{ settings.reminder_days }}" required>
+            </label>
+        </div>
+    </section>
+
+    <section aria-labelledby="instructions-settings-title">
+        <p class="admin-eyebrow">// 03. Paiement Airtel Money</p>
+        <h2 id="instructions-settings-title">Instructions et numéro Airtel Money</h2>
+        <div class="admin-form-row">
+            <label class="admin-field">Numéro Airtel Money / code marchand
+                <input type="text" name="airtel_money_number" maxlength="160"
+                       value="{{ settings.airtel_money_number or '' }}"
+                       placeholder="À renseigner selon votre compte marchand Airtel Money">
+            </label>
+            <label class="admin-field">Expiration d'une demande de paiement (minutes)
+                <input type="number" name="payment_expiry_minutes" min="1" max="1440"
+                       value="{{ settings.payment_expiry_minutes }}" required>
+            </label>
+            <label class="admin-field">Tentatives de paiement max / propriétaire / heure
+                <input type="number" name="payment_max_attempts_per_hour" min="1" max="100"
+                       value="{{ settings.payment_max_attempts_per_hour }}" required>
+            </label>
+        </div>
+        <p class="admin-muted admin-small">
+            Mode Airtel Money actif (lecture seule depuis <code>.env</code>) :
+            <strong>{{ 'manuel' if airtel_mode == 'manual' else 'API' }}</strong>
+            {% if airtel_effective_mode != airtel_mode %}
+                — repli effectif : <strong>manuel</strong> ({{ airtel_mode_message }})
+            {% endif %}
+            · Environnement : {{ airtel_env }} · Pays : {{ airtel_country }} · Devise : {{ airtel_currency }}.
+            Modifiez <code>AIRTEL_MODE</code> dans <code>.env</code> puis redémarrez pour changer de mode.
+        </p>
+        <label class="admin-field">Consignes affichées aux propriétaires (mode manuel)
+            <textarea name="payment_instructions" rows="5">{{ settings.payment_instructions or '' }}</textarea>
+        </label>
+    </section>
+
+    <section aria-labelledby="twilio-settings-title">
+        <p class="admin-eyebrow">// 04. Rappels</p>
+        <h2 id="twilio-settings-title">Rappels Twilio (optionnels)</h2>
+        <label class="admin-check">
+            <input type="checkbox" name="twilio_reminders_enabled" value="1"
+                   {{ 'checked' if settings.twilio_reminders_enabled else '' }}>
+            Activer les rappels SMS Twilio (désactivés par défaut)
+        </label>
+        <p class="admin-muted admin-small">
+            Les rappels ne sont jamais envoyés automatiquement depuis les pages : lancez
+            <code>flask send-subscription-reminders</code> après avoir configuré Twilio et activé l'option.
+        </p>
+    </section>
+
+    <div>
+        <button class="admin-btn primary" type="submit">Enregistrer les réglages</button>
+    </div>
+</form>
+
+<section class="admin-panel" aria-labelledby="audit-title">
+    <p class="admin-eyebrow">// 05. Journal</p>
+    <h2 id="audit-title">Journal des actions administrateur</h2>
+    {% if audit_log %}
+        <div class="admin-table-wrap">
+            <table class="admin-table">
+                <thead>
+                    <tr><th>Quand</th><th>Qui</th><th>Action</th><th>Abonnement / propriétaire</th><th>Détails</th></tr>
+                </thead>
+                <tbody>
+                    {% for entry in audit_log %}
+                        <tr>
+                            <td class="admin-small">{{ entry.created_at }}</td>
+                            <td class="admin-small">{{ entry.admin_email or '—' }}</td>
+                            <td>{{ entry.action }}</td>
+                            <td class="admin-small">
+                                {% if entry.owner_name or entry.owner_email %}
+                                    {{ entry.owner_name or '' }} {{ entry.owner_email or '' }}
+                                {% elif entry.owner_id %}
+                                    propriétaire #{{ entry.owner_id }}
+                                {% else %}
+                                    —
+                                {% endif %}
+                                {% if entry.subscription_id %}<br><span class="admin-muted">abonnement #{{ entry.subscription_id }}</span>{% endif %}
+                            </td>
+                            <td class="admin-small">{{ entry.details or '—' }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="admin-muted">Aucune action enregistrée.</p>
+    {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Carte — {{ restaurant.name }}{% endblock %}
+{% block content %}
+    <h1>Localisation — {{ restaurant.name }}</h1>
+    <p class="muted">
+        <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.1-7-11a7 7 0 1114 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        {{ restaurant.address }}
+    </p>
+
+    <p class="row">
+        <a class="btn" href="{{ maps_link }}" target="_blank" rel="noopener">Ouvrir dans Google Maps</a>
+        <a class="btn" href="{{ osm_link }}" target="_blank" rel="noopener">Ouvrir dans OpenStreetMap</a>
+        <a class="btn ghost" href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">← Retour au restaurant</a>
+    </p>
+
+    <div class="card" style="padding:0; overflow:hidden">
+        <iframe
+            class="map-frame"
+            src="{{ map_embed_url }}"
+            title="Carte de {{ restaurant.name }}"
+            loading="lazy"
+            referrerpolicy="no-referrer-when-downgrade"
+            allowfullscreen></iframe>
+    </div>
+
+    <p class="muted" style="margin-top:0.75rem">
+        {% if coords %}
+            Position basée sur les coordonnées GPS enregistrées par le propriétaire.
+        {% else %}
+            La position est basée sur l'adresse du restaurant (« {{ map_query }} »).
+        {% endif %}
+        Une connexion Internet est nécessaire pour afficher la carte.
+    </p>
+{% endblock %}

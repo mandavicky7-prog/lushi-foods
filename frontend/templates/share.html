@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Partager l'app — Lushi Foods{% endblock %}
+{% block content %}
+    <h1>Partager Lushi Foods</h1>
+    <p class="muted">Faites découvrir l'application autour de vous.</p>
+
+    <div class="card">
+        <label class="form">
+            Lien de l'application
+            <input type="text" id="share-url" value="{{ share_url }}" readonly>
+        </label>
+
+        <div class="row" style="margin-top:1rem">
+            <button class="btn primary" type="button" id="btn-copy">Copier le lien</button>
+            <button class="btn" type="button" id="btn-native">Partager…</button>
+            <a class="btn" id="btn-whatsapp" target="_blank" rel="noopener">WhatsApp</a>
+            <a class="btn" id="btn-facebook" target="_blank" rel="noopener">Facebook</a>
+            <a class="btn" id="btn-x" target="_blank" rel="noopener">X / Twitter</a>
+            <a class="btn" id="btn-email">Email</a>
+        </div>
+        <p class="muted" id="share-status" style="margin-top:0.75rem"></p>
+    </div>
+
+    <script>
+        (function () {
+            const url = {{ share_url | tojson }};
+            const text = "Découvrez Lushi Foods : les restaurants, les plats et leurs prix.";
+
+            const byId = (id) => document.getElementById(id);
+
+            byId("btn-copy").addEventListener("click", async function () {
+                try {
+                    await navigator.clipboard.writeText(url);
+                    byId("share-status").textContent = "Lien copié !";
+                } catch (e) {
+                    byId("share-url").select();
+                    document.execCommand("copy");
+                    byId("share-status").textContent = "Lien copié !";
+                }
+            });
+
+            byId("btn-native").addEventListener("click", async function () {
+                if (navigator.share) {
+                    try {
+                        await navigator.share({ title: "Lushi Foods", text: text, url: url });
+                    } catch (e) { /* annulé */ }
+                } else {
+                    byId("share-status").textContent =
+                        "Le partage natif n'est pas disponible ; utilisez « Copier le lien ».";
+                }
+            });
+
+            byId("btn-whatsapp").href = "https://wa.me/?text=" + encodeURIComponent(text + " " + url);
+            byId("btn-facebook").href = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(url);
+            byId("btn-x").href = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(text) + "&url=" + encodeURIComponent(url);
+            byId("btn-email").href = "mailto:?subject=" + encodeURIComponent("Lushi Foods") +
+                "&body=" + encodeURIComponent(text + "\n" + url);
+        })();
+    </script>
+{% endblock %}

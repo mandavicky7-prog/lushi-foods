@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Images des plats — {{ restaurant.name }}{% endblock %}
+{% block content %}
+    <h1>Images des plats</h1>
+    <p class="muted">
+        Restaurant : <strong>{{ restaurant.name }}</strong> ·
+        {{ items|length }} image(s) disponible(s).
+    </p>
+
+    <p class="row">
+        <a class="btn primary" href="{{ url_for('restaurant_images_zip', restaurant_id=restaurant.id) }}">
+            Exporter toutes les images (ZIP)
+        </a>
+        <a class="btn ghost" href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">← Retour au restaurant</a>
+    </p>
+
+    {% if items %}
+        <div class="grid">
+            {% for it in items %}
+                <article class="card">
+                    <img class="gallery-img" src="{{ url_for('menu_item_image', item_id=it.id) }}" alt="{{ it.name }}">
+                    <h3>{{ it.name }}</h3>
+                    <p class="muted">{{ it.price_cents | money }}</p>
+                    <a class="btn" href="{{ url_for('menu_item_image_download', item_id=it.id) }}">
+                        Télécharger l'image
+                    </a>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="muted">Aucune image pour le moment. Ajoutez une image en créant un plat.</p>
+        <a class="btn primary" href="{{ url_for('add_menu_item', restaurant_id=restaurant.id) }}">+ Ajouter un plat</a>
+    {% endif %}
+{% endblock %}

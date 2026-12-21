@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}{% if order %}Suivi de livraison {{ invoice_number }}{% else %}Lien de suivi{% endif %} — Lushi Foods{% endblock %}
+{% block content %}
+{% if not order %}
+    {% if closed %}
+        <h1>Suivi terminé</h1>
+        <p class="muted">{{ closed }}</p>
+    {% else %}
+        <h1>Lien de suivi invalide</h1>
+        <p class="muted">Ce lien a expiré ou a été révoqué par le restaurant. Demandez un nouveau lien au propriétaire.</p>
+    {% endif %}
+    <p><a class="btn" href="{{ url_for('index') }}">← Retour à l'accueil</a></p>
+{% else %}
+    <h1>Suivi de livraison</h1>
+    <p class="muted">{{ invoice_number }} · {{ restaurant.name }} ·
+        <span class="status-badge status-{{ order.status }}">{{ status_label }}</span></p>
+
+    <div class="card">
+        <h2>Adresse de livraison</h2>
+        <p><strong>{{ address }}</strong></p>
+        <p class="muted">Client : {{ order.customer_name or '—' }}
+            {% if order.customer_phone %} · <a href="tel:{{ order.customer_phone }}">{{ order.customer_phone }}</a>{% endif %}</p>
+        <p class="muted">Total : <strong>{{ total_label }}</strong> (devise de la commande : {{ order.currency or 'USD' }})</p>
+    </div>
+
+    {% if items %}
+        <div class="card">
+            <h2>Articles</h2>
+            <ul class="delivery-items">
+                {% for it in items %}
+                    <li>
+                        <span>{{ it.quantity }} × {{ it.name }}</span>
+                        {% if it.size_label or it.extras_label %}
+                            <small class="muted">
+                                {% if it.size_label %}Taille : {{ it.size_label }}{% endif %}
+                                {% if it.size_label and it.extras_label %} · {% endif %}
+                                {% if it.extras_label %}Ingrédients : {{ it.extras_label }}{% endif %}
+                            </small>
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <div class="card geo-card" id="geo-card" data-state="idle">
+        <h2>Votre position</h2>
+        <p class="muted" id="geo-help">Pour suivre la livraison, activez la localisation de votre téléphone. Elle n'est utilisée que pendant cette page.</p>
+        <p class="geo-status" id="geo-status" hidden></p>
+        <p class="geo-coords" id="geo-coords" hidden></p>
+        <p class="row">
+            <button class="btn primary" id="geo-btn" type="button">Activer ma localisation</button>
+            <button class="btn ghost" id="geo-stop" type="button" hidden>Arrêter le suivi</button>
+        </p>
+        <p class="note" id="geo-note" hidden></p>
+    </div>
+
+    <div class="card" style="padding:0; overflow:hidden">
+        <iframe class="map-frame" id="track-map" src="{{ map_embed_url }}"
+                title="Carte de livraison" loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+    </div>
+
+    <p class="row" style="margin-top:0.75rem">
+        <a class="btn" id="directions-link" href="{{ directions_url }}" target="_blank" rel="noopener">Ouvrir l'itinéraire</a>
+        {% if order.invoice_token %}<a class="btn" href="{{ url_for('invoice_pdf_public', token=order.invoice_token) }}">Facture PDF</a>{% endif %}
+        <a class="btn ghost" href="{{ osm_link }}" target="_blank" rel="noopener">OpenStreetMap</a>
+    </p>
+
+    <script>
+    (function () {
+        var ADDRESS = {{ address | tojson }};
+        var MAP_URL = {{ map_embed_url | tojson }};
+        var DIRECTIONS_URL = {{ directions_url | tojson }};
+        var map = document.getElementById('track-map');
+        var btn = document.getElementById('geo-btn');
+        var stopBtn = document.getElementById('geo-stop');
+        var status = document.getElementById('geo-status');
+        var coords = document.getElementById('geo-coords');
+        var help = document.getElementById('geo-help');
+        var note = document.getElementById('geo-note');
+        var dir = document.getElementById('directions-link');
+        var watchId = null;
+        var lastMapAt = 0, lastLat = null, lastLng = null;
+
+        function show(el, text) { el.hidden = false; if (text !== undefined) el.textContent = text; }
+        function setState(state) { document.getElementById('geo-card').dataset.state = state; }
+
+        if (!('geolocation' in navigator)) {
+            btn.disabled = true;
+            help.textContent = "La localisation n'est pas disponible sur ce navigateur.";
+            return;
+        }
+        if (!window.isSecureContext) {
+            btn.disabled = true;
+            help.textContent = "La localisation est bloquée : le navigateur exige HTTPS (ou localhost). Ouvrez ce lien en HTTPS pour l'activer.";
+            show(note, "Sur téléphone, une adresse en HTTP (http://…) ne permet pas d'activer la localisation.");
+            return;
+        }
+
+        function updateMap(lat, lng) {
+            var now = Date.now();
+            if (lastLat !== null && now - lastMapAt < 10000) return;
+            if (lastLat !== null && Math.abs(lat - lastLat) < 0.0003 && Math.abs(lng - lastLng) < 0.0003) return;
+            lastLat = lat; lastLng = lng; lastMapAt = now;
+            map.src = 'https://maps.google.com/maps?saddr=' + lat.toFixed(6) + ',' + lng.toFixed(6) +
+                      '&daddr=' + encodeURIComponent(ADDRESS) + '&output=embed';
+        }
+
+        function onPos(pos) {
+            var lat = pos.coords.latitude, lng = pos.coords.longitude;
+            var acc = Math.round(pos.coords.accuracy);
+            setState('active');
+            btn.hidden = true;
+            stopBtn.hidden = false;
+            show(status, 'Localisation active · précision ±' + acc + ' m');
+            show(coords, lat.toFixed(6) + ', ' + lng.toFixed(6) + ' · ' + new Date().toLocaleTimeString());
+            dir.href = 'https://www.google.com/maps/dir/?api=1&origin=' + lat.toFixed(6) + ',' + lng.toFixed(6) +
+                       '&destination=' + encodeURIComponent(ADDRESS);
+            updateMap(lat, lng);
+        }
+
+        function onErr(err) {
+            if (err.code === 1) {
+                setState('denied');
+                status.hidden = true;
+                help.textContent = "Localisation refusée. Autorisez-la dans les réglages du navigateur (icône cadenas → Localisation), puis réessayez.";
+                btn.hidden = false;
+                btn.textContent = 'Réessayer';
+                stopBtn.hidden = true;
+            } else {
+                show(status, err.code === 3 ? 'Délai dépassé : recherche de la position…' : 'Position indisponible pour le moment.');
+            }
+        }
+
+        function start() {
+            setState('asking');
+            show(status, 'Demande de localisation…');
+            watchId = navigator.geolocation.watchPosition(onPos, onErr, {
+                enableHighAccuracy: true, maximumAge: 5000, timeout: 20000
+            });
+        }
+
+        btn.addEventListener('click', function () {
+            if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+            start();
+        });
+        stopBtn.addEventListener('click', function () {
+            if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+            setState('idle');
+            btn.hidden = false;
+            btn.textContent = 'Activer ma localisation';
+            stopBtn.hidden = true;
+            status.hidden = true;
+            coords.hidden = true;
+            map.src = MAP_URL;
+            dir.href = DIRECTIONS_URL;
+        });
+
+        if (navigator.permissions && navigator.permissions.query) {
+            navigator.permissions.query({ name: 'geolocation' }).then(function (p) {
+                if (p.state === 'granted') start();
+            }).catch(function () {});
+        }
+    })();
+    </script>
+{% endif %}
+{% endblock %}

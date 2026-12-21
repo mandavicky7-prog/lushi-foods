@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Facture {{ invoice_number }} — Lushi Foods{% endblock %}
+{% block content %}
+    <div class="invoice">
+        <div class="row spread">
+            <div>
+                <h1>FACTURE</h1>
+                <p class="muted">N° {{ invoice_number }}</p>
+            </div>
+            {% if not download %}
+                <div class="row">
+                    <a class="btn primary" href="{{ url_for('invoice_download_pdf', order_id=order.id) }}">Télécharger la facture (PDF)</a>
+                    <a class="btn" href="{{ url_for('invoice_download_html', order_id=order.id) }}">HTML</a>
+                    <a class="btn" href="{{ wa_invoice_url }}" target="_blank" rel="noopener">Partager sur WhatsApp</a>
+                </div>
+            {% endif %}
+        </div>
+
+        <div class="invoice-grid">
+            <div>
+                <h3>Restaurant</h3>
+                <p>
+                    {{ restaurant.name }}<br>
+                    {{ restaurant.address }}<br>
+                    {% if restaurant.owner_name %}{{ restaurant.owner_name }}<br>{% endif %}
+                    Tel propriétaire : {{ restaurant.owner_phone }}
+                </p>
+            </div>
+            <div>
+                <h3>Commande</h3>
+                <p>
+                    Date : {{ order.created_at }}<br>
+                    Statut : <span class="status-badge status-{{ order.status }}">{{ order_statuses.get(order.status, order.status) }}</span><br>
+                    {% if order.customer_name %}Client : {{ order.customer_name }}<br>{% endif %}
+                    {% if order.customer_phone %}Tel client : {{ order.customer_phone }}<br>{% endif %}
+                    {% if order.delivery_address %}Livraison : {{ order.delivery_address }}<br>{% endif %}
+                </p>
+            </div>
+        </div>
+
+        <table class="table">
+            <thead><tr><th>Plat</th><th>Quantité</th><th>Prix unitaire</th><th>Total</th></tr></thead>
+            <tbody>
+                {% for it in items %}
+                    <tr>
+                        <td>
+                            {{ it.name }}
+                            {% if it.size_label or it.extras_label %}
+                                <br><small class="muted">
+                                    {% if it.size_label %}Taille : {{ it.size_label }}{% endif %}
+                                    {% if it.size_label and it.extras_label %} · {% endif %}
+                                    {% if it.extras_label %}Ingrédients : {{ it.extras_label }}{% endif %}
+                                </small>
+                            {% endif %}
+                        </td>
+                        <td>{{ it.quantity }}</td>
+                        <td>{{ it | price_in(order_currency) }}</td>
+                        <td>{{ it | line_price_in(order_currency) }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+            <tfoot><tr><th colspan="3" style="text-align:right">TOTAL ({{ order_currency }})</th><th>{{ order_total }}</th></tr></tfoot>
+        </table>
+
+        <p class="note">Paiement à régler directement auprès du restaurant (aucun paiement en ligne).</p>
+
+        {% if notification %}
+            <p class="note">
+                Une copie de cette facture est transmise au numéro du propriétaire du restaurant :
+                <strong>{{ notification.recipient_phone }}</strong>
+                ({{ notification.channel }}, statut : <strong>{{ notification.status }}</strong>).
+            </p>
+        {% endif %}
+    </div>
+
+    {% if not download %}
+        <p class="muted"><a href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">← Retour au restaurant</a></p>
+    {% endif %}
+{% endblock %}
