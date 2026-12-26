@@ -234,6 +234,25 @@
         });
     })();
     </script>
+    <script>
+    (function () {
+        var menu = document.querySelector('.appbar-menu');
+        if (!menu) return;
+        function syncMenu() {
+            document.body.classList.toggle('menu-open', menu.open);
+        }
+        menu.addEventListener('toggle', syncMenu);
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && menu.open) {
+                menu.open = false;
+                var summary = menu.querySelector('summary');
+                if (summary) summary.focus();
+            }
+        });
+        window.addEventListener('pageshow', syncMenu);
+        syncMenu();
+    })();
+    </script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -1107,6 +1107,15 @@ hr, .sep { border-color: var(--p-border); }
 @media (max-width: 720px) {
     .appbar-links, .appbar-auth { display: none; }
     .dish-grid { grid-template-columns: 1fr 1fr; }
+    /* Sans filtre d'arriere-plan, le panneau fixe du menu reste bien
+       positionne par rapport a la fenetre (et non a la barre). */
+    .appbar {
+        background: var(--p-bg);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    body.menu-open { overflow: hidden; }
+    body.menu-open .appbar { z-index: 90; }
 }
 
 /* --- Fin des arrondis et des couleurs de l'ancienne interface ----------- */
@@ -1146,11 +1155,16 @@ hr, .sep { border-color: var(--p-border); }
         inset: 0;
         z-index: 75;
         border-radius: 0;
-        padding: 1.1rem;
+        padding: 0.6rem 1.1rem 1.1rem;
         overflow-y: auto;
+        overscroll-behavior: contain;
         animation: menuIn 0.25s ease;
     }
     .appbar-menu[open] .menu-title {
+        display: flex;
+        align-items: center;
+        min-height: 40px;
+        padding: 0 0.7rem 0 3.2rem;
         font-family: var(--p-serif);
         font-size: 1.7rem;
         letter-spacing: 0.02em;
