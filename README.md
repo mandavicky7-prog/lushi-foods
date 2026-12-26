@@ -17,9 +17,12 @@ Puis ouvrez http://127.0.0.1:5000
 ## Structure
 
 ```
-app.py                      # application Flask + base SQLite
+app.py                      # application Flask + base SQLite/PostgreSQL
 airtel_money.py             # fournisseur Airtel Money (interface PaymentProvider)
-requirements.txt            # Flask, reportlab, twilio, requests, cryptography, pytest
+database.py                 # accès base : SQLite local ou PostgreSQL (Vercel/Neon)
+storage.py                  # stockage des images : disque local ou base PostgreSQL
+vercel.json                 # configuration du déploiement Vercel (Flask)
+requirements.txt            # Flask, reportlab, twilio, requests, cryptography, psycopg, pytest
 .env.example                # variables d'environnement (Flask, Twilio, Airtel Money, fuseau)
 .gitignore                  # .env, base et uploads locaux exclus de git
 frontend/
@@ -549,6 +552,64 @@ EXISTING_OWNER_START_DATE=
   les journaux ne contiennent ni secret ni numéro complet ; les numéros sont
   masqués côté admin (3 derniers chiffres) ; les tentatives de paiement sont
   limitées par propriétaire et par heure ; les demandes non payées expirent.
+
+## Déploiement sur Vercel
+
+L'application fonctionne en deux modes, sans changement pour le développement local :
+
+- **Local (par défaut)** : sans `DATABASE_URL`, la base reste SQLite dans
+  `instance/lushi_foods.db` et les images sur disque dans `instance/uploads/`.
+  Les 77 tests pytest utilisent ce mode.
+- **Vercel (production)** : `DATABASE_URL` pointe vers PostgreSQL (intégration
+  **Neon** du Vercel Marketplace) et les images sont stockées dans la table
+  `media_files` (BYTEA) de PostgreSQL, car le disque des fonctions Vercel est
+  éphémère et en lecture seule. `database.py` adapte SQLite vers PostgreSQL
+  (placeholders, `AUTOINCREMENT`, `ON CONFLICT`, `RETURNING id`, `date('now')`,
+  `COLLATE NOCASE`, erreurs d'intégrité) et `storage.py` choisit automatiquement
+  le stockage (forçable avec `STORAGE_BACKEND=local|database`).
+
+Fichiers ajoutés pour l'hébergement : `vercel.json` (entrée Flask `app.py`,
+inclusion de `frontend/**` et des modules Python, durée max 60 s),
+`.python-version` (Python 3.12), `.vercelignore` (exclut `.venv`, `tests`,
+`instance`, `.env*` de l'archive déployée), `database.py`, `storage.py` et
+`scripts/migrate_sqlite_to_postgres.py`.
+
+### Mise en place
+
+```powershell
+# 1. Lier le dossier au projet Vercel (une seule fois)
+vercel link
+
+# 2. Provisionner PostgreSQL Neon et connecter ses variables au projet
+vercel install neon
+
+# 3. Variables d'environnement Vercel (Production + Preview)
+#    SECRET_KEY (obligatoire), FLASK_DEBUG=0, PROXY_FIX_HOPS=1,
+#    SESSION_COOKIE_SECURE=1, PUBLIC_BASE_URL=https://<domaine-production>
+#    (facultatif : TWILIO_*, WHATSAPP_*, AIRTEL_*, LUSHI_CONTACT_*)
+
+# 4. Copier les données locales (utilisateurs, abonnements, réglages, images)
+#    vers PostgreSQL : définir DATABASE_URL puis lancer (idempotent)
+.\.venv\Scripts\python.exe scripts\migrate_sqlite_to_postgres.py
+
+# 5. Déployer en production
+vercel --prod
+```
+
+Notes :
+
+- `DATABASE_URL` est injectée automatiquement par l'intégration Neon (pour
+  `Production` et `Preview`) ; ne la mettez pas dans `.env` versionné.
+- `PUBLIC_BASE_URL` sert aux liens publics (facture, suivi livreur, callback
+  Airtel) ; sans elle, l'application utilise l'hôte de la requête (corrigé par
+  `PROXY_FIX_HOPS=1` derrière le proxy Vercel).
+- Le schéma PostgreSQL est créé/mis à jour automatiquement au démarrage
+  (`schema_meta` + verrou consultatif PostgreSQL) ; les index uniques de
+  paiements et de jetons sont recréés côté PostgreSQL.
+- Limites Vercel à connaître : corps de requête/réponse ~4,5 Mo (les exports ZIP
+  et PDF volumineux peuvent être refusés), démarrages à froid, et les images
+  stockées en base consomment l'espace du forfait Neon. Les SMS/WhatsApp et
+  Airtel Money exigent leurs variables d'environnement respectives.
 
 ## Tests
 

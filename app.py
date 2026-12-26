@@ -44,12 +44,17 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     send_from_directory,
     session,
     url_for,
 )
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
+
+import database
+import storage
 
 try:
     from airtel_money import (
@@ -128,6 +133,23 @@ app.config.update(
     # Pas de cache navigateur des fichiers statiques (images mises a jour).
     SEND_FILE_MAX_AGE_DEFAULT=0,
 )
+
+# Derriere un load balancer / proxy de confiance (Vercel, Nginx...), on lui
+# fait confiance pour X-Forwarded-For/Proto/Host (1 = un seul proxy devant
+# l'application). 0 par defaut : aucune confiance aux en-tetes clients.
+try:
+    PROXY_FIX_HOPS = max(0, int(os.environ.get("PROXY_FIX_HOPS", "0") or 0))
+except ValueError:
+    PROXY_FIX_HOPS = 0
+if PROXY_FIX_HOPS:
+    app.wsgi_app = ProxyFix(
+        app.wsgi_app,
+        x_for=PROXY_FIX_HOPS,
+        x_proto=PROXY_FIX_HOPS,
+        x_host=PROXY_FIX_HOPS,
+        x_port=PROXY_FIX_HOPS,
+        x_prefix=PROXY_FIX_HOPS,
+    )
 
 # --- Liens publics et connexion ---------------------------------------------
 # Duree de vie du lien public de facture (jours, depuis la creation du jeton).
@@ -2838,8 +2860,8 @@ def record_visit(response):
             """INSERT INTO site_stats_daily (day, unique_visitors, page_views)
                VALUES (?, ?, 1)
                ON CONFLICT(day) DO UPDATE SET
-                   unique_visitors = unique_visitors + excluded.unique_visitors,
-                   page_views = page_views + 1""",
+                   unique_visitors = site_stats_daily.unique_visitors + excluded.unique_visitors,
+                   page_views = site_stats_daily.page_views + 1""",
             (day, is_new),
         )
         prune_visitor_hashes(db, local_today())
@@ -2951,10 +2973,18 @@ def _start_user_session(user):
 # --- Base de donnees --------------------------------------------------------
 def get_db():
     if "db" not in g:
-        os.makedirs(app.instance_path, exist_ok=True)
-        g.db = sqlite3.connect(os.path.join(app.instance_path, "lushi_foods.db"))
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        if database.is_postgres():
+            g.db = database.connect_postgres()
+        else:
+            db_path = database.sqlite_path(
+                os.path.join(app.instance_path, "lushi_foods.db")
+            )
+            db_dir = os.path.dirname(db_path)
+            if db_dir:
+                os.makedirs(db_dir, exist_ok=True)
+            g.db = sqlite3.connect(db_path)
+            g.db.row_factory = sqlite3.Row
+            g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
 
 
@@ -3104,7 +3134,70 @@ CREATE TABLE subscription_payments (
     db.execute("PRAGMA foreign_keys = ON")
 
 
+def _init_postgres_db():
+    """Cree/verifie le schema PostgreSQL (idempotent, protege par verrou).
+
+    Un marqueur dans ``schema_meta`` evite de rejouer le DDL a chaque demarrage
+    a froid ; un verrou consultatif PostgreSQL serialise deux instances qui
+    demarreraient en meme temps sur une base vide.
+    """
+    db = get_db()
+    try:
+        row = db.execute(
+            "SELECT value FROM schema_meta WHERE key = ?", ("version",)
+        ).fetchone()
+        if row is not None and row["value"] == database.PG_SCHEMA_VERSION:
+            return
+    except sqlite3.Error:
+        db.rollback()
+
+    locked = False
+    try:
+        db.execute("SELECT pg_advisory_lock(?)", (database.PG_LOCK_KEY,))
+        locked = True
+        try:
+            row = db.execute(
+                "SELECT value FROM schema_meta WHERE key = ?", ("version",)
+            ).fetchone()
+            if row is not None and row["value"] == database.PG_SCHEMA_VERSION:
+                db.commit()
+                return
+        except sqlite3.Error:
+            db.rollback()
+
+        db.executescript(database.postgres_schema(SCHEMA))
+        ensure_default_plans(db)
+        get_admin_settings(db, ensure=True)
+        migrate_existing_owners(db)
+        prune_visitor_hashes(db)
+        db.execute(
+            """INSERT INTO schema_meta (key, value) VALUES (?, ?)
+               ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
+            ("version", database.PG_SCHEMA_VERSION),
+        )
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        if locked:
+            try:
+                db.execute("SELECT pg_advisory_unlock(?)", (database.PG_LOCK_KEY,))
+                db.commit()
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+
+
 def init_db():
+    if database.is_postgres():
+        _init_postgres_db()
+        return
     db = get_db()
     # Ancienne table subscription_payments (liee au restaurant) : on la conserve
     # sous un autre nom avant de creer le nouveau schema lie au proprietaire.
@@ -3358,29 +3451,50 @@ def save_menu_image(file_storage):
     if ext not in ALLOWED_IMAGE_EXTENSIONS:
         return None, "Format d'image non supporte (png, jpg, jpeg, webp, gif)."
     stored = f"{uuid.uuid4().hex}.{ext}"
-    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-    file_storage.save(os.path.join(UPLOAD_FOLDER, stored))
+    storage.save(file_storage, stored, UPLOAD_FOLDER)
     return stored, None
 
 
 def menu_item_image_path(item):
     if not item["image_filename"]:
         return None
-    path = os.path.join(UPLOAD_FOLDER, item["image_filename"])
+    key = item["image_filename"]
+    if storage.is_database():
+        return key if storage.exists(key, UPLOAD_FOLDER) else None
+    path = os.path.join(UPLOAD_FOLDER, key)
     return path if os.path.exists(path) else None
 
 
+def menu_item_image_exists(item):
+    key = item["image_filename"] if item is not None else None
+    return bool(key) and storage.exists(key, UPLOAD_FOLDER)
+
+
+def image_response(key, as_attachment=False, download_name=None):
+    """Renvoie l'image depuis le stockage courant (disque ou base)."""
+    if storage.is_database():
+        data = storage.read(key, UPLOAD_FOLDER)
+        if data is None:
+            return None
+        return send_file(
+            BytesIO(data),
+            mimetype=storage.content_type(key),
+            as_attachment=as_attachment,
+            download_name=download_name or key,
+            conditional=True,
+            max_age=0,
+        )
+    return send_from_directory(
+        UPLOAD_FOLDER, key, as_attachment=as_attachment, download_name=download_name
+    )
+
+
 def delete_menu_image(item):
-    """Efface du disque l'image d'un plat (silencieux si absente)."""
+    """Efface du stockage l'image d'un plat (silencieux si absente)."""
     filename = item["image_filename"]
     if not filename:
         return
-    path = os.path.join(UPLOAD_FOLDER, filename)
-    try:
-        if os.path.exists(path):
-            os.remove(path)
-    except OSError:
-        pass
+    storage.delete(filename, UPLOAD_FOLDER)
 
 
 def delete_restaurant(restaurant_id):
@@ -3802,16 +3916,11 @@ def sheet_items_data(items, options):
 
 
 def delete_extra_image(extra):
-    """Efface du disque l'image d'un ingredient (silencieux si absente)."""
+    """Efface du stockage l'image d'un ingredient (silencieux si absente)."""
     filename = extra["image_filename"] if extra is not None else None
     if not filename:
         return
-    path = os.path.join(UPLOAD_FOLDER, filename)
-    try:
-        if os.path.exists(path):
-            os.remove(path)
-    except OSError:
-        pass
+    storage.delete(filename, UPLOAD_FOLDER)
 
 
 # --- Formulaire proprietaire : tailles et ingredients ----------------------
@@ -4972,7 +5081,7 @@ def query_restaurants(q=""):
     params = []
     if q:
         like = f"%{q}%"
-        conditions.append("(r.name LIKE ? OR r.address LIKE ?)")
+        conditions.append("(LOWER(r.name) LIKE LOWER(?) OR LOWER(r.address) LIKE LOWER(?))")
         params += [like, like]
     sql = base + " WHERE " + " AND ".join(conditions) + " ORDER BY r.created_at DESC, r.id DESC"
     rows = db.execute(sql, params).fetchall()
@@ -6591,24 +6700,24 @@ def _menu_item_visible(item):
 def menu_item_image(item_id):
     forbid_admin()
     item = _get_menu_item(item_id)
-    if not _menu_item_visible(item) or menu_item_image_path(item) is None:
+    if not _menu_item_visible(item) or not menu_item_image_exists(item):
         flash("Image introuvable.", "error")
         return redirect(url_for("index"))
-    return send_from_directory(UPLOAD_FOLDER, item["image_filename"])
+    return image_response(item["image_filename"])
 
 
 @app.route("/menu-items/<int:item_id>/image/download")
 def menu_item_image_download(item_id):
     forbid_admin()
     item = _get_menu_item(item_id)
-    if not _menu_item_visible(item) or menu_item_image_path(item) is None:
+    if not _menu_item_visible(item) or not menu_item_image_exists(item):
         flash("Image introuvable.", "error")
         return redirect(url_for("index"))
     ext = item["image_filename"].rsplit(".", 1)[-1].lower()
     base = secure_filename(item["name"]) or "plat"
     download_name = f"{base}-{item['id']}.{ext}"
-    return send_from_directory(
-        UPLOAD_FOLDER, item["image_filename"], as_attachment=True, download_name=download_name
+    return image_response(
+        item["image_filename"], as_attachment=True, download_name=download_name
     )
 
 
@@ -6624,11 +6733,11 @@ def menu_extra_image(extra_id):
     if (
         not _menu_item_visible(item)
         or not extra["image_filename"]
-        or not os.path.exists(os.path.join(UPLOAD_FOLDER, extra["image_filename"]))
+        or not storage.exists(extra["image_filename"], UPLOAD_FOLDER)
     ):
         flash("Image introuvable.", "error")
         return redirect(url_for("index"))
-    return send_from_directory(UPLOAD_FOLDER, extra["image_filename"])
+    return image_response(extra["image_filename"])
 
 
 @app.route("/restaurants/<int:restaurant_id>/images")
@@ -6647,7 +6756,7 @@ def restaurant_images(restaurant_id):
            ORDER BY id""",
         (restaurant_id,),
     ).fetchall()
-    items = [it for it in items if menu_item_image_path(it)]
+    items = [it for it in items if menu_item_image_exists(it)]
     return render_template("restaurant_images.html", restaurant=resto, items=items)
 
 
@@ -6672,12 +6781,12 @@ def restaurant_images_zip(restaurant_id):
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for it in items:
-            path = menu_item_image_path(it)
-            if path is None:
+            data = storage.read(it["image_filename"], UPLOAD_FOLDER)
+            if data is None:
                 continue
             ext = it["image_filename"].rsplit(".", 1)[-1].lower()
             base = secure_filename(it["name"]) or "plat"
-            archive.write(path, arcname=f"{it['id']}-{base}.{ext}")
+            archive.writestr(f"{it['id']}-{base}.{ext}", data)
     buffer.seek(0)
 
     resto_slug = secure_filename(resto["name"]) or "restaurant"
@@ -6712,7 +6821,7 @@ def restaurant(restaurant_id):
     params = [restaurant_id]
     if q:
         like = f"%{q}%"
-        sql += " AND (name LIKE ? OR description LIKE ?)"
+        sql += " AND (LOWER(name) LIKE LOWER(?) OR LOWER(description) LIKE LOWER(?))"
         params += [like, like]
     if category:
         sql += " AND category = ?"
