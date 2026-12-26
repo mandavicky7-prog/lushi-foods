@@ -4,7 +4,7 @@
     <h1>Modifier le restaurant</h1>
     <p class="muted">Restaurant : <strong>{{ restaurant.name }}</strong></p>
 
-    <form method="post" class="form" novalidate>
+    <form method="post" class="form" enctype="multipart/form-data" novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>Nom du restaurant *
             <input type="text" name="name" value="{{ form.get('name', '') }}" required>
@@ -12,6 +12,28 @@
         <label>Adresse *
             <input type="text" name="address" value="{{ form.get('address', '') }}" required>
         </label>
+        <label>Logo du restaurant (optionnel)
+            <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif">
+            <small>PNG, JPG, JPEG, WEBP ou GIF — 5 Mo max. Sans logo, l'image « assiette » est affichée par défaut.</small>
+        </label>
+        <p class="muted logo-preview-row">
+            <img class="thumb logo-preview" data-logo-preview
+                 src="{{ restaurant_logo_url(restaurant) }}"
+                 alt="Logo actuel de {{ restaurant.name }}">
+            <span>
+                {% if restaurant_logo_available(restaurant) %}
+                    Logo actuel (remplacé si vous envoyez une nouvelle image).
+                {% else %}
+                    Aucun logo : image « assiette » par défaut.
+                {% endif %}
+            </span>
+        </p>
+        {% if restaurant_logo_available(restaurant) %}
+            <label class="inline-check">
+                <input type="checkbox" name="remove_logo" value="1">
+                Retirer le logo (revenir à l'image « assiette »)
+            </label>
+        {% endif %}
         <label>Nom du propriétaire
             <input type="text" name="owner_name" value="{{ form.get('owner_name', '') }}">
         </label>
@@ -47,4 +69,5 @@
         · <a href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">← Retour au restaurant</a>
     </p>
     <script src="{{ url_for('static', filename='location.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/logo-preview.js') }}" defer></script>
 {% endblock %}

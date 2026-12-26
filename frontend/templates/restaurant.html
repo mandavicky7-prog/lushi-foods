@@ -94,7 +94,9 @@
         </div>
         <div class="hero-visual">
             {% set hero_icon = hero_item | food_icon %}
-            {% if hero_item and hero_item.image_filename %}
+            {% if restaurant_logo_available(restaurant) %}
+                <img src="{{ url_for('restaurant_logo', restaurant_id=restaurant.id) }}" alt="Logo de {{ restaurant.name }}">
+            {% elif hero_item and hero_item.image_filename %}
                 <img src="{{ url_for('menu_item_image', item_id=hero_item.id) }}" alt="{{ hero_item.name }}">
             {% elif hero_icon %}
                 <img src="{{ url_for('static', filename=hero_icon) }}" alt="">

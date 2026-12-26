@@ -639,6 +639,7 @@ CREATE TABLE IF NOT EXISTS restaurants (
     subscription_status TEXT NOT NULL DEFAULT 'active',
     subscription_until  TEXT,
     subscription_current_period_end TEXT,
+    logo_filename       TEXT,
     created_at          TEXT NOT NULL
 );
 
@@ -3134,6 +3135,13 @@ CREATE TABLE subscription_payments (
     db.execute("PRAGMA foreign_keys = ON")
 
 
+def _migrate_postgres_schema(db):
+    """Ajoute les colonnes apparues apres la creation initiale du schema PG."""
+    restaurant_columns = _table_columns(db, "restaurants")
+    if "logo_filename" not in restaurant_columns:
+        db.execute("ALTER TABLE restaurants ADD COLUMN logo_filename TEXT")
+
+
 def _init_postgres_db():
     """Cree/verifie le schema PostgreSQL (idempotent, protege par verrou).
 
@@ -3166,6 +3174,7 @@ def _init_postgres_db():
             db.rollback()
 
         db.executescript(database.postgres_schema(SCHEMA))
+        _migrate_postgres_schema(db)
         ensure_default_plans(db)
         get_admin_settings(db, ensure=True)
         migrate_existing_owners(db)
@@ -3245,6 +3254,9 @@ def init_db():
         db.execute("ALTER TABLE restaurants ADD COLUMN latitude REAL")
     if "longitude" not in restaurant_columns:
         db.execute("ALTER TABLE restaurants ADD COLUMN longitude REAL")
+    # Logo du restaurant (optionnel, image "assiette" par defaut).
+    if "logo_filename" not in restaurant_columns:
+        db.execute("ALTER TABLE restaurants ADD COLUMN logo_filename TEXT")
 
     order_columns = columns("orders")
     if "delivery_address" not in order_columns:
@@ -3442,17 +3454,59 @@ def migrate_existing_owners(db=None):
     return created
 
 
-def save_menu_image(file_storage):
-    """Enregistre une image de plat. Retourne (filename, erreur)."""
+def _validate_image_file(file_storage):
+    """Retourne (extension, erreur) pour un fichier image envoye."""
     if file_storage is None or not file_storage.filename:
         return None, None
     original = secure_filename(file_storage.filename)
     ext = original.rsplit(".", 1)[-1].lower() if "." in original else ""
     if ext not in ALLOWED_IMAGE_EXTENSIONS:
         return None, "Format d'image non supporte (png, jpg, jpeg, webp, gif)."
+    return ext, None
+
+
+def save_menu_image(file_storage):
+    """Enregistre une image de plat. Retourne (filename, erreur)."""
+    ext, error = _validate_image_file(file_storage)
+    if error:
+        return None, error
+    if not ext:
+        return None, None
     stored = f"{uuid.uuid4().hex}.{ext}"
     storage.save(file_storage, stored, UPLOAD_FOLDER)
     return stored, None
+
+
+def save_restaurant_logo(file_storage):
+    """Enregistre le logo d'un restaurant. Retourne (filename, erreur)."""
+    return save_menu_image(file_storage)
+
+
+def restaurant_logo_available(restaurant):
+    if restaurant is None:
+        return False
+    keys = restaurant.keys() if hasattr(restaurant, "keys") else ()
+    if "logo_filename" not in keys:
+        return False
+    key = restaurant["logo_filename"]
+    return bool(key) and storage.exists(key, UPLOAD_FOLDER)
+
+
+def restaurant_logo_url(restaurant):
+    """URL du logo s'il existe, sinon image "assiette" par defaut."""
+    if restaurant_logo_available(restaurant):
+        return url_for("restaurant_logo", restaurant_id=restaurant["id"])
+    return url_for("static", filename=FOOD_ICONS["assiette"])
+
+
+def delete_restaurant_logo(restaurant):
+    """Efface du stockage le logo d'un restaurant (silencieux si absent)."""
+    if restaurant is None:
+        return
+    keys = restaurant.keys() if hasattr(restaurant, "keys") else ()
+    filename = restaurant["logo_filename"] if "logo_filename" in keys else None
+    if filename:
+        storage.delete(filename, UPLOAD_FOLDER)
 
 
 def menu_item_image_path(item):
@@ -3501,9 +3555,14 @@ def delete_restaurant(restaurant_id):
     """Supprime un restaurant et ses donnees (sans commit).
 
     Les plats, commandes, lignes de commande et notifications partent via les
-    cles etrangeres en cascade ; les images des plats sont effacees du disque.
+    cles etrangeres en cascade ; les images des plats et le logo sont effaces du stockage.
     """
     db = get_db()
+    resto = db.execute(
+        "SELECT * FROM restaurants WHERE id = ?", (restaurant_id,)
+    ).fetchone()
+    if resto is not None:
+        delete_restaurant_logo(resto)
     for item in db.execute(
         "SELECT * FROM menu_items WHERE restaurant_id = ?", (restaurant_id,)
     ).fetchall():
@@ -4153,6 +4212,8 @@ def inject_globals():
         "menu_categories": MENU_CATEGORIES,
         "category_icon_images": CATEGORY_ICON_IMAGES,
         "food_icons": FOOD_ICONS,
+        "restaurant_logo_url": restaurant_logo_url,
+        "restaurant_logo_available": restaurant_logo_available,
         "sort_options": SORT_OPTIONS,
         "order_statuses": ORDER_STATUSES,
         "csrf_token": csrf_token,
@@ -6375,7 +6436,14 @@ def create_restaurant():
         else:
             latitude, longitude, coord_error = parse_coordinates(request.form)
 
+        logo = request.files.get("logo")
+        has_logo = bool(logo and logo.filename)
+
         errors = []
+        if has_logo:
+            _, logo_error = _validate_image_file(logo)
+            if logo_error:
+                errors.append(logo_error)
         if phone_error:
             errors.append(phone_error)
         if coord_error:
@@ -6402,6 +6470,23 @@ def create_restaurant():
                 400,
             )
 
+        logo_filename = None
+        if has_logo:
+            logo_filename, save_error = save_restaurant_logo(logo)
+            if save_error:
+                flash(save_error, "error")
+                return (
+                    render_template(
+                        "create_restaurant.html",
+                        form=request.form,
+                        plan=plan,
+                        max_restaurants=max_restaurants,
+                        restaurant_count=restaurant_count,
+                        limit_reached=False,
+                    ),
+                    400,
+                )
+
         sub_end = _as_date(sub["current_period_end"]) if sub else None
         initial_status = (
             "active" if sub_end is not None and sub_end >= local_today() else "inactive"
@@ -6410,8 +6495,8 @@ def create_restaurant():
             """INSERT INTO restaurants
                    (owner_id, name, address, owner_name, owner_phone,
                     latitude, longitude, subscription_price, subscription_status,
-                    subscription_current_period_end, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    subscription_current_period_end, logo_filename, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 user["id"],
                 name,
@@ -6423,6 +6508,7 @@ def create_restaurant():
                 SUBSCRIPTION_PRICE_USD,
                 initial_status,
                 sub["current_period_end"] if sub else None,
+                logo_filename,
                 now_iso(),
             ),
         )
@@ -6888,7 +6974,15 @@ def edit_restaurant(restaurant_id):
         else:
             latitude, longitude, coord_error = parse_coordinates(request.form)
 
+        logo = request.files.get("logo")
+        has_new_logo = bool(logo and logo.filename)
+        remove_logo = request.form.get("remove_logo") == "1"
+
         errors = []
+        if has_new_logo:
+            _, logo_error = _validate_image_file(logo)
+            if logo_error:
+                errors.append(logo_error)
         if phone_error:
             errors.append(phone_error)
         if coord_error:
@@ -6904,15 +6998,28 @@ def edit_restaurant(restaurant_id):
                 flash(e, "error")
             return render_template("edit_restaurant.html", restaurant=resto, form=request.form), 400
 
+        new_logo_filename = resto["logo_filename"]
+        if has_new_logo:
+            uploaded_logo, save_error = save_restaurant_logo(logo)
+            if save_error:
+                flash(save_error, "error")
+                return render_template("edit_restaurant.html", restaurant=resto, form=request.form), 400
+            new_logo_filename = uploaded_logo
+        elif remove_logo:
+            new_logo_filename = None
+
         db = get_db()
         db.execute(
             """UPDATE restaurants
                SET name = ?, address = ?, owner_name = ?, owner_phone = ?,
-                   latitude = ?, longitude = ?
+                   latitude = ?, longitude = ?, logo_filename = ?
                WHERE id = ?""",
-            (name, address, owner_name or None, owner_phone, latitude, longitude, restaurant_id),
+            (name, address, owner_name or None, owner_phone, latitude, longitude,
+             new_logo_filename, restaurant_id),
         )
         db.commit()
+        if new_logo_filename != resto["logo_filename"]:
+            delete_restaurant_logo(resto)
         flash("Restaurant modifie.", "success")
         return redirect(url_for("restaurant", restaurant_id=restaurant_id))
 
@@ -6925,6 +7032,18 @@ def edit_restaurant(restaurant_id):
         "longitude": resto["longitude"] if resto["longitude"] is not None else "",
     }
     return render_template("edit_restaurant.html", restaurant=resto, form=form)
+
+
+@app.route("/restaurants/<int:restaurant_id>/logo")
+def restaurant_logo(restaurant_id):
+    """Logo du restaurant, ou image "assiette" par defaut s'il n'y en a pas."""
+    resto = get_restaurant_or_404(restaurant_id)
+    if resto is not None and restaurant_logo_available(resto):
+        viewer = current_user()
+        is_owner = viewer is not None and resto["owner_id"] == viewer["id"]
+        if is_owner or restaurant_publicly_available(resto):
+            return image_response(resto["logo_filename"])
+    return send_from_directory(app.static_folder, FOOD_ICONS["assiette"])
 
 
 @app.route("/restaurants/<int:restaurant_id>/map")

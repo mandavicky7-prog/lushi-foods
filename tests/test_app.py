@@ -2161,3 +2161,163 @@ def test_twilio_envoi_reussi_et_echec(client, monkeypatch):
         assert db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 2
         row = db.execute("SELECT * FROM notifications WHERE order_id = 2").fetchone()
     assert row["status"] == "failed"
+
+# --- Logo du restaurant -----------------------------------------------------
+def _default_assiette_bytes():
+    path = os.path.join(lushi.app.static_folder, lushi.FOOD_ICONS["assiette"])
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def test_logo_restaurant_upload_creation_et_affichage(client):
+    owner = client
+    register(owner, "owner", "owner-logo@test.com", name="Logo")
+    form_page = owner.get("/restaurants/new").get_data(as_text=True)
+    assert 'enctype="multipart/form-data"' in form_page and 'name="logo"' in form_page
+
+    r = post(owner, "/restaurants/new", {
+        "name": "Chez Logo", "address": "1 Rue Logo, Tunis",
+        "owner_name": "Ali", "owner_phone": "+21620000000",
+        "logo": (io.BytesIO(PNG), "logo.png"),
+    }, content_type="multipart/form-data")
+    assert r.status_code == 302
+    with lushi.app.app_context():
+        resto = lushi.get_db().execute("SELECT * FROM restaurants").fetchone()
+        resto_id = resto["id"]
+        logo_name = resto["logo_filename"]
+    assert logo_name and logo_name.endswith(".png")
+    logo_path = os.path.join(lushi.UPLOAD_FOLDER, logo_name)
+    assert os.path.exists(logo_path)
+
+    with client.get(f"/restaurants/{resto_id}/logo") as resp:
+        assert resp.status_code == 200 and resp.data == PNG
+
+    for url in ("/", "/restaurants", f"/restaurants/{resto_id}"):
+        body = client.get(url).get_data(as_text=True)
+        assert f"/restaurants/{resto_id}/logo" in body
+
+    # Suppression du restaurant : le logo est efface du stockage.
+    r = post(owner, "/owner/delete", {"confirm_name": "Chez Logo"})
+    assert r.status_code == 302
+    assert not os.path.exists(logo_path)
+    with client.get(f"/restaurants/{resto_id}/logo") as resp:
+        assert resp.data == _default_assiette_bytes()
+
+
+def test_logo_restaurant_fallback_assiette(client):
+    owner = client
+    register(owner, "owner", "owner-logo-def@test.com", name="Logo")
+    create_restaurant(owner)
+
+    with client.get("/restaurants/1/logo") as resp:
+        assert resp.status_code == 200
+        assert resp.data == _default_assiette_bytes()
+
+    body = client.get("/restaurants").get_data(as_text=True)
+    assert lushi.FOOD_ICONS["assiette"] in body
+    assert "/restaurants/1/logo" not in body
+
+
+def test_logo_restaurant_modification_remplacement_suppression(client):
+    owner = client
+    register(owner, "owner", "owner-logo-edit@test.com", name="Logo")
+    create_restaurant(owner)
+    base = {
+        "name": "Lushi Foods Tunis",
+        "address": "12 Avenue Habib Bourguiba, Tunis",
+        "owner_name": "Ali",
+        "owner_phone": "+21620000000",
+    }
+
+    # Depot d'un logo depuis le formulaire de modification.
+    r = post(owner, "/restaurants/1/edit", {
+        **base, "logo": (io.BytesIO(PNG), "logo.png"),
+    }, content_type="multipart/form-data")
+    assert r.status_code == 302
+    with lushi.app.app_context():
+        first = lushi.get_db().execute(
+            "SELECT logo_filename FROM restaurants WHERE id = 1"
+        ).fetchone()["logo_filename"]
+    first_path = os.path.join(lushi.UPLOAD_FOLDER, first)
+    assert os.path.exists(first_path)
+    with client.get("/restaurants/1/logo") as resp:
+        assert resp.data == PNG
+
+    # Format invalide : refuse, logo actuel conserve.
+    r = post(owner, "/restaurants/1/edit", {
+        **base, "logo": (io.BytesIO(b"pas une image"), "logo.txt"),
+    }, content_type="multipart/form-data")
+    assert r.status_code == 400
+    with lushi.app.app_context():
+        still = lushi.get_db().execute(
+            "SELECT logo_filename FROM restaurants WHERE id = 1"
+        ).fetchone()["logo_filename"]
+    assert still == first and os.path.exists(first_path)
+
+    # Remplacement : nouveau fichier, ancien efface.
+    r = post(owner, "/restaurants/1/edit", {
+        **base, "logo": (io.BytesIO(PNG), "nouveau-logo.jpg"),
+    }, content_type="multipart/form-data")
+    assert r.status_code == 302
+    with lushi.app.app_context():
+        second = lushi.get_db().execute(
+            "SELECT logo_filename FROM restaurants WHERE id = 1"
+        ).fetchone()["logo_filename"]
+    assert second != first and second.endswith(".jpg")
+    assert not os.path.exists(first_path)
+    assert os.path.exists(os.path.join(lushi.UPLOAD_FOLDER, second))
+
+    # Retrait du logo : retour a l'image assiette par defaut.
+    r = post(owner, "/restaurants/1/edit", {**base, "remove_logo": "1"})
+    assert r.status_code == 302
+    with lushi.app.app_context():
+        removed = lushi.get_db().execute(
+            "SELECT logo_filename FROM restaurants WHERE id = 1"
+        ).fetchone()["logo_filename"]
+    assert removed is None
+    assert not os.path.exists(os.path.join(lushi.UPLOAD_FOLDER, second))
+    with client.get("/restaurants/1/logo") as resp:
+        assert resp.data == _default_assiette_bytes()
+
+
+def test_logo_restaurant_creation_format_invalide(client):
+    owner = client
+    register(owner, "owner", "owner-logo-bad@test.com", name="Logo")
+    r = post(owner, "/restaurants/new", {
+        "name": "Chez Bad", "address": "1 Rue Bad, Tunis",
+        "owner_name": "Ali", "owner_phone": "+21620000000",
+        "logo": (io.BytesIO(b"pas une image"), "logo.txt"),
+    }, content_type="multipart/form-data")
+    assert r.status_code == 400
+    with lushi.app.app_context():
+        assert lushi.get_db().execute(
+            "SELECT COUNT(*) AS n FROM restaurants"
+        ).fetchone()["n"] == 0
+
+
+def test_migration_logo_restaurant_sqlite(client):
+    """Une base existante sans colonne logo_filename est migree par init_db()."""
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        db.execute("DROP TABLE restaurants")
+        db.execute(
+            """CREATE TABLE restaurants (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                   name TEXT NOT NULL,
+                   address TEXT NOT NULL,
+                   owner_name TEXT,
+                   owner_phone TEXT NOT NULL,
+                   latitude REAL,
+                   longitude REAL,
+                   subscription_price INTEGER NOT NULL DEFAULT 15,
+                   subscription_status TEXT NOT NULL DEFAULT 'active',
+                   subscription_until TEXT,
+                   subscription_current_period_end TEXT,
+                   created_at TEXT NOT NULL
+               )"""
+        )
+        db.commit()
+        assert "logo_filename" not in lushi._table_columns(db, "restaurants")
+        lushi.init_db()
+        assert "logo_filename" in lushi._table_columns(db, "restaurants")

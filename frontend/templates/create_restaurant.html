@@ -20,7 +20,7 @@
         Pour créer votre restaurant, nous avons besoin de :
     </p>
 
-    <form method="post" class="form" novalidate>
+    <form method="post" class="form" enctype="multipart/form-data" novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>
             Nom de votre restaurant *
@@ -31,6 +31,18 @@
             Adresse du restaurant *
             <input type="text" name="address" value="{{ form.get('address', '') }}" required>
         </label>
+
+        <label>
+            Logo du restaurant (optionnel)
+            <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif">
+            <small>PNG, JPG, JPEG, WEBP ou GIF — 5 Mo max. Sans logo, l'image « assiette » est affichée par défaut.</small>
+        </label>
+        <p class="muted logo-preview-row">
+            <img class="thumb logo-preview" data-logo-preview
+                 src="{{ url_for('static', filename=food_icons['assiette']) }}"
+                 alt="Image par défaut">
+            <span>Aperçu du logo (image « assiette » par défaut).</span>
+        </p>
 
         <label>
             Votre nom (propriétaire)
@@ -70,4 +82,5 @@
     {% endif %}
     <p class="muted"><a href="{{ url_for('index') }}">← Retour</a></p>
     <script src="{{ url_for('static', filename='location.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/logo-preview.js') }}" defer></script>
 {% endblock %}
