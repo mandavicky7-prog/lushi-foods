@@ -229,6 +229,8 @@ def test_csrf(client):
     assert lushi.app.config["SESSION_COOKIE_HTTPONLY"] is True
 
     page = client.get("/settings").get_data(as_text=True)
+    # Le lien du menu Parametres reste accessible sans etre connecte.
+    assert 'href="/settings">Profil / paramètres</a>' in page
     token = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
 
     # Sans jeton : refuse, le theme ne change pas.

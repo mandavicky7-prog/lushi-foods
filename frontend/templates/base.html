@@ -51,7 +51,7 @@
                     <a href="{% if cart_count and cart_restaurant_id %}{{ url_for('cart', restaurant_id=cart_restaurant_id) }}{% else %}{{ url_for('restaurants') }}{% endif %}">Panier{% if cart_count %} ({{ cart_count }}){% endif %}</a>
                     <a href="{% if current_user %}{{ url_for('owner_dashboard') if current_user.role == ROLE_OWNER else url_for('my_orders') }}{% else %}{{ url_for('login') }}{% endif %}">Commandes</a>
                 {% endif %}
-                <a href="{% if current_user %}{{ url_for('settings') }}{% else %}{{ url_for('login') }}{% endif %}">Profil / paramètres</a>
+                <a href="{{ url_for('settings') }}">Profil / paramètres</a>
                 <a href="{{ url_for('subscribe') }}">Abonnement</a>
                 <a href="{{ url_for('share') }}">Partager l'app</a>
                 <div class="menu-note">
