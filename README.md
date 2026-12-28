@@ -108,10 +108,13 @@ instance/uploads/           # images des plats (créé automatiquement)
     Le client suit ses commandes sur `/orders` ; le propriétaire change le statut
     depuis son tableau de bord (`POST /orders/<id>/status`, réservé au propriétaire).
 - **Interface premium (nouveau design)** :
-  - direction artistique « agence » : fond quasi noir (`#0b0b0d`), cartes `#131316`
-    à bordure fine, accent orange braise unique (`#ff4d1c`), angles droits, titres
-    serif (**Cormorant Garamond**), texte **Inter**, micro-libellés en majuscules ;
-    thème clair via variables CSS (sombre par défaut) ;
+  - direction artistique « vitrine » : **thème sombre unique** (aucun sélecteur de
+    thème), fond nuit (`#09090c`), cartes `#141418` à bordure fine, **orange vif**
+    (`#ff6a00`, dégradé `#ffb347 → #ff7a00 → #ff5500`), halos lumineux, angles
+    droits, titres serif (**Cormorant Garamond**), texte **Inter**, micro-libellés
+    en majuscules ;
+  - boutons à dégradé orange, relief, halo et reflet au survol ; cartes en verre
+    avec liseré orange et effets de projecteur sur le hero ;
   - en-tête fin avec logo **« LUSHI FOODS. »**, liens Restaurants · Plats · Commandes,
     accès compte, **menu ☰** (plein écran animé sur mobile) et **panier flottant**
     avec pastille ;
@@ -171,7 +174,7 @@ instance/uploads/           # images des plats (créé automatiquement)
 
 - **Menu ☰** en haut : Connexion / Créer un compte (ou mon espace),
   **Paramètres**, **Partager l'app**, Déconnexion.
-- **Paramètres** (`/settings`) : **3 colonnes** indépendantes :
+- **Paramètres** (`/settings`) : **2 cartes indépendantes** :
   - **Devise** : **CDF** (FC) ou **USD** ($). Les montants sont **convertis**
     automatiquement dans la devise choisie, au taux fixe **1 USD = 2 200 CDF**.
     Chaque prix est enregistré **avec sa devise de saisie** (et un montant de
@@ -180,11 +183,10 @@ instance/uploads/           # images des plats (créé automatiquement)
     devise ; les factures HTML/PDF, le SMS au propriétaire et la page livreur
     l'affichent dans cette devise. Les prix des formules sont en USD et le
     paiement Airtel se fait dans `AIRTEL_CURRENCY` (CDF par défaut, taux fixe).
-  - **Thème** : **clair** ou **sombre** uniquement. Le thème **sombre est appliqué
-    par défaut** (pour les nouveaux visiteurs et les anciennes préférences
-    « personnalisé »).
   - **Partager l'application**.
-  - Préférences stockées dans la **session du navigateur**.
+  - **Thème unique** : l'interface utilise un seul thème sombre « vitrine » à
+    dominante orange vif ; aucun réglage de thème n'est proposé.
+  - Préférences stockées dans la **session du navigateur** (devise uniquement).
 - **Partager l'app** (`/share`) : lien, copier, partage natif, WhatsApp, Facebook,
   X/Twitter, Email.
 

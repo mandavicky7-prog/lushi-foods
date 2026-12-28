@@ -231,22 +231,37 @@ def test_csrf(client):
     page = client.get("/settings").get_data(as_text=True)
     # Le lien du menu Parametres reste accessible sans etre connecte.
     assert 'href="/settings">Profil / paramètres</a>' in page
+    # Un seul theme : plus de parametre de changement de theme.
+    assert 'name="theme"' not in page
+    assert 'name="currency"' in page
+    assert "theme-dark" not in page
+    assert "theme-light" not in page
     token = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
 
-    # Sans jeton : refuse, le theme ne change pas.
-    r = client.post("/settings", data={"theme": "light"})
+    # Sans jeton : refuse, la devise ne change pas.
+    r = client.post("/settings", data={"currency": "CDF"})
     assert r.status_code == 302
-    assert "theme-light" not in client.get("/").get_data(as_text=True)
+    with client.session_transaction() as sess:
+        assert "currency" not in sess
 
     # Jeton invalide : refuse aussi.
-    r = client.post("/settings", data={"theme": "light", "csrf_token": "faux"})
+    r = client.post("/settings", data={"currency": "CDF", "csrf_token": "faux"})
     assert r.status_code == 302
-    assert "theme-light" not in client.get("/").get_data(as_text=True)
+    with client.session_transaction() as sess:
+        assert "currency" not in sess
 
     # Jeton valide : accepte.
+    r = client.post("/settings", data={"currency": "CDF", "csrf_token": token})
+    assert r.status_code == 302
+    with client.session_transaction() as sess:
+        assert sess["currency"] == "CDF"
+
+    # Un ancien parametre de theme est ignore et aucune classe de theme n'apparait.
     r = client.post("/settings", data={"theme": "light", "csrf_token": token})
     assert r.status_code == 302
-    assert "theme-light" in client.get("/").get_data(as_text=True)
+    home = client.get("/").get_data(as_text=True)
+    assert "theme-light" not in home
+    assert "theme-dark" not in home
 
 
 # --- Commande sans adresse / proprietaire -----------------------------------

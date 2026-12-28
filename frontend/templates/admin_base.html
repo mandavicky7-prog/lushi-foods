@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#ff4d1c">
+    <meta name="theme-color" content="#ff6a00">
     <title>{% block title %}Administration — Lushi Foods{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='home.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
 </head>
-<body class="theme-{{ current_theme }} admin-body">
+<body class="admin-body">
     <header class="admin-topbar">
         <a class="admin-brand" href="{{ url_for('admin_dashboard') }}">
             LUSHI FOODS <span>ADMIN</span>

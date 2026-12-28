@@ -7,8 +7,7 @@ Fonctionnalites :
   - commandes clients, facture en PDF/HTML,
   - envoi de la facture au proprietaire (Twilio SMS/WhatsApp si configure),
   - comptes proprietaire vs client,
-  - parametres : devise (CDF/USD, conversion au taux fixe 1 USD = 2 200 CDF)
-    + themes clair/sombre (sombre par defaut),
+  - parametres : devise (CDF/USD, conversion au taux fixe 1 USD = 2 200 CDF),
   - partage de l'application.
 
 Abonnement : formules Standard 15 USD / mois (3 restaurants) et Business
@@ -444,7 +443,7 @@ APP_TIMEZONE = os.environ.get("APP_TIMEZONE", "Africa/Lubumbashi")
 EXISTING_OWNER_START_DAYS = int(os.environ.get("EXISTING_OWNER_START_DAYS", "30") or 30)
 EXISTING_OWNER_START_DATE = os.environ.get("EXISTING_OWNER_START_DATE", "").strip()
 
-# --- Preferences d'affichage (devise + theme) -------------------------------
+# --- Preferences d'affichage (devise) ---------------------------------------
 # Les montants sont stockes en cents USD (devise de reference) et convertis
 # a l'affichage avec un taux fixe : 1 USD = 2 200 CDF.
 CURRENCIES = {
@@ -457,9 +456,6 @@ USD_TO_CDF = CURRENCY_RATES["CDF"]
 # conversions sans perte entre les deux devises.
 CDF_PER_USD_CENT = int(USD_TO_CDF // 100)
 DEFAULT_CURRENCY = "USD"
-# Themes disponibles : clair ou sombre uniquement. Sombre = theme par defaut.
-THEMES = ("light", "dark")
-DEFAULT_THEME = "dark"
 
 # --- Twilio (facture au proprietaire, lien de suivi au livreur) -------------
 # Renseignez ces valeurs dans le fichier .env local (voir .env.example).
@@ -914,15 +910,6 @@ def get_currency():
     except RuntimeError:
         code = DEFAULT_CURRENCY
     return code if code in CURRENCIES else DEFAULT_CURRENCY
-
-
-def get_theme():
-    """Theme choisi (session) : 'light' ou 'dark' (defaut : 'dark')."""
-    try:
-        theme = session.get("theme", DEFAULT_THEME)
-    except RuntimeError:
-        theme = DEFAULT_THEME
-    return theme if theme in THEMES else DEFAULT_THEME
 
 
 def _sans_accents(text):
@@ -2962,7 +2949,7 @@ def _start_user_session(user):
     """Ouvre la session connectee : renouvelle l'identifiant (anti fixation),
     conserve le panier et les preferences, et fixe la duree de vie."""
     cart_data = session.get("cart")
-    prefs = {key: session[key] for key in ("currency", "theme") if key in session}
+    prefs = {key: session[key] for key in ("currency",) if key in session}
     session.clear()
     session.update(prefs)
     if cart_data:
@@ -4204,7 +4191,6 @@ def inject_globals():
         "currency_symbol": CURRENCIES[get_currency()],
         "usd_to_cdf": f"{USD_TO_CDF:,.0f}".replace(",", " "),
         "currencies": CURRENCIES,
-        "current_theme": get_theme(),
         "share_url": url_for("index", _external=True),
         "cart_count": cart_count(),
         "cart_restaurant_id": cart_first_restaurant(),
@@ -5200,15 +5186,12 @@ def restaurants():
 
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
-    """Parametres : devise + theme (enregistres dans la session)."""
+    """Parametres : devise (enregistree dans la session)."""
     if request.method == "POST":
         # Chaque colonne a son propre formulaire : on ne met a jour que le champ fourni.
         currency = request.form.get("currency")
-        theme = request.form.get("theme")
         if currency in CURRENCIES:
             session["currency"] = currency
-        if theme in THEMES:
-            session["theme"] = theme
         flash("Parametres enregistres.", "success")
         return redirect(url_for("settings"))
     return render_template("settings.html")

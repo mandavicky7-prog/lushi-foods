@@ -26,23 +26,6 @@
         </section>
 
         <section class="card">
-            <h2>Thème</h2>
-            <form method="post" class="form">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <label>
-                    Thème
-                    <select name="theme" class="js-select">
-                        <option value="light" {{ 'selected' if current_theme == 'light' else '' }}>Clair</option>
-                        <option value="dark" {{ 'selected' if current_theme == 'dark' else '' }}>Sombre</option>
-                    </select>
-                    <small>Le thème <strong>sombre</strong> est appliqué par défaut.</small>
-                </label>
-
-                <button class="btn primary" type="submit">Enregistrer le thème</button>
-            </form>
-        </section>
-
-        <section class="card">
             <h2>Partager l'application</h2>
             <p class="muted">Faites découvrir Lushi Foods autour de vous.</p>
             <a class="btn primary" href="{{ url_for('share') }}">Ouvrir la page de partage</a>
