@@ -36,7 +36,7 @@
                 {% if current_user and current_user.role == ROLE_OWNER %}
                     <a class="prem-link" href="{{ url_for('create_restaurant') }}">Ajouter mon restaurant <span aria-hidden="true">→</span></a>
                 {% elif not current_user %}
-                    <a class="prem-link" href="{{ url_for('register') }}">Créer un compte propriétaire <span aria-hidden="true">→</span></a>
+                    <a class="prem-link" href="{{ url_for('register') }}">Créer un compte propriétaire</a>
                 {% endif %}
             </div>
         </div>
