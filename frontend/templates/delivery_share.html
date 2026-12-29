@@ -32,6 +32,10 @@
                     <input id="wa-phone" name="courier_phone" type="tel" inputmode="tel"
                            placeholder="+243 …" value="{{ order.courier_phone or '' }}">
                 </label>
+                <label class="admin-check" style="flex-basis:100%">
+                    <input type="checkbox" name="courier_consent" value="1" required>
+                    Le livreur accepte de recevoir ce message
+                </label>
                 <button class="btn primary" type="submit">Envoyer par WhatsApp</button>
             </form>
             {% else %}

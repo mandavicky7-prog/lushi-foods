@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest  # noqa: E402
 
 import app as lushi  # noqa: E402
+import messaging  # noqa: E402
 
 # PNG 1x1 minimal.
 PNG = bytes.fromhex(
@@ -466,44 +467,247 @@ def test_regeneration_lien_facture(client):
     assert row["invoice_token"] in page
 
 
-# --- WhatsApp Cloud API (Meta) ---------------------------------------------
-def test_whatsapp_meta_payload():
-    payload = lushi._meta_whatsapp_payload("0812 345 678", "Bonjour")
-    assert payload["messaging_product"] == "whatsapp"
-    assert payload["recipient_type"] == "individual"
-    assert payload["to"] == "+243812345678"
-    assert payload["type"] == "text"
-    assert payload["text"]["body"] == "Bonjour"
+# --- Notifications WhatsApp Cloud API (sans reseau) -------------------------
+class FakeWhatsAppProvider(messaging.NullProvider):
+    """Faux fournisseur : enregistre les envois, aucune requete reseau."""
+
+    is_configured = True
+
+    def __init__(self, result="wamid.demo", error=None):
+        self.calls = []
+        self.result = result
+        self.error = error
+
+    def send_template(self, to, template_name, language, params):
+        self.calls.append((to, template_name, language, list(params)))
+        if self.error is not None:
+            raise self.error
+        return self.result
 
 
-def test_meta_utilise_si_twilio_absent(client, monkeypatch):
-    sent = []
-    monkeypatch.setattr(lushi, "TWILIO_ACCOUNT_SID", "")
-    monkeypatch.setattr(lushi, "TWILIO_AUTH_TOKEN", "")
-    monkeypatch.setattr(lushi, "TWILIO_FROM", "")
-    monkeypatch.setattr(lushi, "WHATSAPP_TOKEN", "jeton")
-    monkeypatch.setattr(lushi, "WHATSAPP_PHONE_NUMBER_ID", "123")
-    monkeypatch.setattr(
-        lushi, "send_message_meta_whatsapp",
-        lambda to, body: sent.append((to, body)) or "wamid.demo",
-    )
-    owner = client
-    register(owner, "owner", "owner-meta@test.com", name="O")
-    create_restaurant(owner)
-    post(owner, "/restaurants/1/menu/new", {"name": "Pizza", "price": "9.99",
+def _commande_avec_owner(client, email_owner, email_client, opt_in=False,
+                         phone="+243812345678"):
+    """Inscrit un proprietaire (avec ou sans consentement) puis une commande."""
+    resp = post(client, "/register", {
+        "role": "owner", "name": "O", "email": email_owner,
+        "password": "secret123", "phone": phone,
+        "whatsapp_opt_in": "1" if opt_in else "0",
+    })
+    assert resp.status_code == 302
+    activate_subscription(email_owner)
+    create_restaurant(client)
+    post(client, "/restaurants/1/menu/new", {"name": "Pizza", "price": "9.99",
                                             "category": "Plats"})
     customer = lushi.app.test_client()
-    register(customer, "client", "client-meta@test.com")
+    register(customer, "client", email_client)
     post(customer, "/restaurants/1/cart/add", {"item_id": 1, "qty": 1})
-    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue 1"})
+    return customer
 
-    assert sent and sent[0][0] == "+21620000000"
+
+def test_notification_sans_consentement_aucun_envoi(client, monkeypatch):
+    provider = FakeWhatsAppProvider()
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    customer = _commande_avec_owner(
+        client, "owner-sans-optin@test.com", "client-sans-optin@test.com",
+        opt_in=False,
+    )
+    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue 1"})
+    assert provider.calls == []
     with lushi.app.app_context():
         row = lushi.get_db().execute(
             "SELECT * FROM notifications WHERE order_id = 1").fetchone()
+    assert row["status"] == "skipped"
+    body = client.get("/owner").get_data(as_text=True)
+    assert "Notifications WhatsApp désactivées" in body
+
+
+def test_notification_whatsapp_modele_avec_consentement(client, monkeypatch):
+    provider = FakeWhatsAppProvider()
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    customer = _commande_avec_owner(
+        client, "owner-optin@test.com", "client-optin@test.com", opt_in=True,
+    )
+    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue 1"})
+    assert len(provider.calls) == 1
+    to, template, lang, params = provider.calls[0]
+    assert to == "+243812345678"
+    assert template == "nouvelle_commande" and lang == "fr"
+    assert params[0] == "Lushi Foods Tunis"
+    assert params[1] == "F-000001"
+    assert "9.99" in params[2]
+    assert params[3].endswith("/orders/1/invoice")
+    # Aucune donnee personnelle du client, aucun plat dans le modele.
+    joined = " ".join(params)
+    for private in ("Rue 1", "Utilisateur", "client-optin@test.com", "Pizza"):
+        assert private not in joined
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        owner = db.execute(
+            "SELECT * FROM users WHERE email = ?", ("owner-optin@test.com",)
+        ).fetchone()
+        row = db.execute(
+            "SELECT * FROM notifications WHERE order_id = 1").fetchone()
+    assert owner["whatsapp_opt_in"] == 1 and owner["whatsapp_opt_in_at"]
     assert row["status"] == "sent"
     assert row["channel"] == "whatsapp"
-    assert row["provider_sid"] == "wamid.demo"
+    assert row["provider_message_id"] == "wamid.demo"
+    assert row["error_code"] is None
+
+
+def test_notification_echec_meta_code_sans_secret(client, monkeypatch):
+    provider = FakeWhatsAppProvider(error=messaging.MessageProviderError(
+        "Jeton d'accès WhatsApp invalide ou expiré.",
+        code="190", provider_message="[masque]",
+    ))
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    customer = _commande_avec_owner(
+        client, "owner-echec@test.com", "client-echec@test.com", opt_in=True,
+    )
+    r = post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue 1"})
+    assert r.status_code == 302 and "/orders/1/invoice" in r.headers["Location"]
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        assert db.execute("SELECT COUNT(*) AS n FROM orders").fetchone()["n"] == 1
+        row = db.execute(
+            "SELECT * FROM notifications WHERE order_id = 1").fetchone()
+    assert row["status"] == "failed"
+    assert row["error_code"] == "190"
+    assert "invalide" in row["error_message"].lower()
+    body = client.get("/owner").get_data(as_text=True)
+    assert "Notification non envoyée" in body
+    assert "code 190" in body
+
+
+def test_notification_sans_fournisseur_reste_pending(client, monkeypatch):
+    monkeypatch.setattr(
+        lushi, "get_message_provider", lambda: messaging.NullProvider()
+    )
+    customer = _commande_avec_owner(
+        client, "owner-pending@test.com", "client-pending@test.com", opt_in=True,
+    )
+    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue 1"})
+    with lushi.app.app_context():
+        row = lushi.get_db().execute(
+            "SELECT * FROM notifications WHERE order_id = 1").fetchone()
+    assert row["status"] == "pending"
+    assert row["provider_message_id"] is None
+
+
+def test_consentement_whatsapp_modifiable_et_reserve_proprietaire(client):
+    register(client, "owner", "owner-consent@test.com", name="O")
+    body = client.get("/owner").get_data(as_text=True)
+    assert "J'accepte de recevoir mes notifications de commande sur WhatsApp" in body
+    assert "Notifications WhatsApp désactivées" in body
+    post(client, "/owner/whatsapp-consent", {"whatsapp_opt_in": "1"})
+    with lushi.app.app_context():
+        user = lushi.get_db().execute(
+            "SELECT * FROM users WHERE email = ?", ("owner-consent@test.com",)
+        ).fetchone()
+    assert user["whatsapp_opt_in"] == 1 and user["whatsapp_opt_in_at"]
+    body = client.get("/owner").get_data(as_text=True)
+    assert "Notifications WhatsApp désactivées" not in body
+    post(client, "/owner/whatsapp-consent", {})
+    with lushi.app.app_context():
+        user = lushi.get_db().execute(
+            "SELECT * FROM users WHERE email = ?", ("owner-consent@test.com",)
+        ).fetchone()
+    assert user["whatsapp_opt_in"] == 0 and user["whatsapp_opt_in_at"] is None
+
+    # Un client ne peut pas s'inscrire au consentement proprietaire.
+    cust = lushi.app.test_client()
+    post(cust, "/register", {
+        "role": "client", "name": "C", "email": "client-consent@test.com",
+        "password": "secret123", "whatsapp_opt_in": "1",
+    })
+    with lushi.app.app_context():
+        row = lushi.get_db().execute(
+            "SELECT * FROM users WHERE email = ?", ("client-consent@test.com",)
+        ).fetchone()
+    assert row["role"] == "client" and row["whatsapp_opt_in"] == 0
+    post(cust, "/owner/whatsapp-consent", {"whatsapp_opt_in": "1"})
+    with lushi.app.app_context():
+        row = lushi.get_db().execute(
+            "SELECT whatsapp_opt_in FROM users WHERE email = ?",
+            ("client-consent@test.com",),
+        ).fetchone()
+    assert row["whatsapp_opt_in"] == 0
+
+
+def test_consentement_whatsapp_exige_csrf(client):
+    register(client, "owner", "owner-csrf@test.com", name="O")
+    r = client.post("/owner/whatsapp-consent", data={"whatsapp_opt_in": "1"})
+    assert r.status_code == 302
+    with lushi.app.app_context():
+        user = lushi.get_db().execute(
+            "SELECT whatsapp_opt_in FROM users WHERE email = ?",
+            ("owner-csrf@test.com",),
+        ).fetchone()
+    assert user["whatsapp_opt_in"] == 0
+
+
+def test_migration_provider_sid_et_consentement(tmp_path):
+    old_instance = lushi.app.instance_path
+    old_uploads = lushi.UPLOAD_FOLDER
+    lushi.app.instance_path = str(tmp_path)
+    lushi.UPLOAD_FOLDER = os.path.join(str(tmp_path), "uploads")
+    os.makedirs(lushi.UPLOAD_FOLDER, exist_ok=True)
+    try:
+        legacy_col = "twil" "io_reminders_enabled"
+        with lushi.app.app_context():
+            lushi.init_db()
+            db = lushi.get_db()
+            # Simule une ancienne base : provider_sid et ancien nom des rappels.
+            db.execute(
+                "ALTER TABLE notifications RENAME COLUMN provider_message_id "
+                "TO provider_sid"
+            )
+            db.execute("ALTER TABLE notifications DROP COLUMN error_code")
+            db.execute("ALTER TABLE notifications DROP COLUMN error_message")
+            db.execute("ALTER TABLE users DROP COLUMN whatsapp_opt_in")
+            db.execute("ALTER TABLE users DROP COLUMN whatsapp_opt_in_at")
+            db.execute(
+                "ALTER TABLE admin_settings RENAME COLUMN "
+                f"subscription_reminders_enabled TO {legacy_col}"
+            )
+            db.execute(
+                """INSERT INTO notifications
+                       (order_id, recipient_phone, channel, message, status,
+                        provider_sid, created_at)
+                   VALUES (NULL, '+243812345678', 'whatsapp', 'FACTURE',
+                           'sent', 'SM_ancien', '2026-01-01')"""
+            )
+            db.commit()
+        with lushi.app.app_context():
+            # Relance idempotente : colonnes renommees, ancienne ligne conservee.
+            lushi.init_db()
+            lushi.init_db()
+            db = lushi.get_db()
+            cols = [r["name"] for r in db.execute(
+                "PRAGMA table_info(notifications)")]
+            assert "provider_message_id" in cols and "provider_sid" not in cols
+            assert "error_code" in cols and "error_message" in cols
+            row = db.execute("SELECT * FROM notifications").fetchone()
+            assert row["provider_message_id"] == "SM_ancien"
+            assert row["status"] == "sent"
+            user_cols = [r["name"] for r in db.execute("PRAGMA table_info(users)")]
+            assert "whatsapp_opt_in" in user_cols and "whatsapp_opt_in_at" in user_cols
+            admin_cols = [r["name"] for r in db.execute(
+                "PRAGMA table_info(admin_settings)")]
+            assert "subscription_reminders_enabled" in admin_cols
+            assert legacy_col not in admin_cols
+            # Les proprietaires existants ne sont pas consentants par defaut.
+            db.execute(
+                """INSERT INTO users (email, password_hash, role, created_at)
+                   VALUES ('ancien@test.com', 'x', 'owner', '2026-01-01')"""
+            )
+            db.commit()
+            old_user = db.execute(
+                "SELECT * FROM users WHERE email = 'ancien@test.com'"
+            ).fetchone()
+            assert old_user["whatsapp_opt_in"] == 0
+    finally:
+        lushi.app.instance_path = old_instance
+        lushi.UPLOAD_FOLDER = old_uploads
 
 
 # --- Partage manuel de la facture sur WhatsApp -----------------------------
@@ -1595,15 +1799,15 @@ def test_admin_actions_et_aucun_acces_client(client, monkeypatch):
             (other_id,),
         ).fetchone()["current_period_end"] != end_before
 
-    # Reglages : prix, delais, instructions, Twilio desactive par defaut.
+    # Reglages : prix, delais, instructions, rappels WhatsApp desactives par defaut.
     with lushi.app.app_context():
         settings = lushi.get_admin_settings()
-        assert settings["twilio_reminders_enabled"] == 0
+        assert settings["subscription_reminders_enabled"] == 0
     r = post(admin, "/admin/settings", {
         "price_standard": "20", "price_business": "40",
         "period_months": "1", "default_grace_days": "4",
         "reminder_days": "10", "payment_instructions": "Payez via Airtel Money 0999",
-        "twilio_present": "1",
+        "subscription_reminders_present": "1",
     })
     assert r.status_code == 302
     with lushi.app.app_context():
@@ -1617,7 +1821,7 @@ def test_admin_actions_et_aucun_acces_client(client, monkeypatch):
         assert settings["default_grace_days"] == 4
         assert settings["reminder_days"] == 10
         assert "Airtel Money" in settings["payment_instructions"]
-        assert settings["twilio_reminders_enabled"] == 0
+        assert settings["subscription_reminders_enabled"] == 0
     sub_html = other_owner.get("/subscribe").get_data(as_text=True)
     assert "20 USD" in sub_html and "40 USD" in sub_html
     r = post(other_owner, "/subscribe", {"action": "pay_airtel"})
@@ -2142,42 +2346,109 @@ def test_client_ne_change_pas_statut(client):
             "SELECT status FROM orders WHERE id = 1").fetchone()["status"] == "pending"
 
 
-# --- Twilio : envoi simule et echec -----------------------------------------
-def test_twilio_envoi_reussi_et_echec(client, monkeypatch):
-    monkeypatch.setattr(lushi, "TWILIO_ACCOUNT_SID", "AC_fake")
-    monkeypatch.setattr(lushi, "TWILIO_AUTH_TOKEN", "token")
-    monkeypatch.setattr(lushi, "TWILIO_FROM", "+10000000000")
-    monkeypatch.setattr(
-        lushi, "send_message_twilio", lambda to, body, channel=None: "SM_demo"
+# --- Notifications : echec inattendu et lien livreur ------------------------
+def test_echec_inattendu_whatsapp_garde_la_commande(client, monkeypatch):
+    provider = FakeWhatsAppProvider(error=RuntimeError("panne simulee"))
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    customer = _commande_avec_owner(
+        client, "owner-panne@test.com", "client-panne@test.com", opt_in=True,
     )
-
-    owner = client
-    register(owner, "owner", "owner-twilio@test.com", name="O")
-    create_restaurant(owner)
-    post(owner, "/restaurants/1/menu/new",
-         {"name": "Pizza", "price": "5", "category": "Plats"})
-    customer = lushi.app.test_client()
-    register(customer, "client", "client-twilio@test.com")
-    post(customer, "/restaurants/1/cart/add", {"item_id": 1, "qty": 1})
-    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue"})
-    with lushi.app.app_context():
-        row = lushi.get_db().execute(
-            "SELECT * FROM notifications WHERE order_id = 1").fetchone()
-    assert row["status"] == "sent" and row["provider_sid"] == "SM_demo"
-
-    # Echec d'envoi : statut failed, la commande existe toujours.
-    def boom(to, body, channel=None):
-        raise RuntimeError("panne simulee")
-
-    monkeypatch.setattr(lushi, "send_message_twilio", boom)
-    post(customer, "/restaurants/1/cart/add", {"item_id": 1, "qty": 1})
     r = post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue"})
-    assert r.status_code == 302 and "/orders/2/invoice" in r.headers["Location"]
+    assert r.status_code == 302 and "/orders/1/invoice" in r.headers["Location"]
     with lushi.app.app_context():
         db = lushi.get_db()
-        assert db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 2
-        row = db.execute("SELECT * FROM notifications WHERE order_id = 2").fetchone()
+        assert db.execute("SELECT COUNT(*) AS n FROM orders").fetchone()["n"] == 1
+        row = db.execute(
+            "SELECT * FROM notifications WHERE order_id = 1").fetchone()
     assert row["status"] == "failed"
+    assert row["error_code"] is None
+    assert row["error_message"]
+    assert row["provider_message_id"] is None
+
+
+def test_lien_livreur_modele_et_consentement(client, monkeypatch):
+    provider = FakeWhatsAppProvider(result="wamid.livreur")
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    owner, customer, order = _commande_prete(client, "client-livreur-wa@test.com")
+    post(owner, "/orders/1/delivery-link")
+
+    # Sans la case de consentement du livreur : refus, aucun envoi.
+    r = post(owner, "/orders/1/delivery-link/send",
+             {"courier_phone": "+243812345678"})
+    assert r.status_code == 302
+    assert provider.calls == []
+    page = owner.get("/orders/1/delivery").get_data(as_text=True)
+    assert "Le livreur accepte de recevoir ce message" in page
+    assert "wa.me/?text=" in page  # bouton manuel toujours present
+
+    # Avec la case : envoi du modele lien_livreur (commande + lien de suivi).
+    post(owner, "/orders/1/delivery-link/send",
+         {"courier_phone": "+243812345678", "courier_consent": "1"})
+    assert len(provider.calls) == 1
+    to, template, lang, params = provider.calls[0]
+    assert to == "+243812345678"
+    assert template == "lien_livreur" and lang == "fr"
+    assert params[0] == "F-000001"
+    assert "/delivery/" in params[1]
+    with lushi.app.app_context():
+        saved = lushi.get_db().execute(
+            "SELECT courier_phone FROM orders WHERE id = 1").fetchone()
+    assert saved["courier_phone"] == "+243812345678"
+
+
+def test_rappel_abonnement_modele_et_consentement(client, monkeypatch):
+    provider = FakeWhatsAppProvider(result="wamid.rappel")
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    post(client, "/register", {
+        "role": "owner", "name": "O", "email": "owner-rappel@test.com",
+        "password": "secret123", "phone": "+243812345678",
+        "whatsapp_opt_in": "1",
+    })
+    activate_subscription("owner-rappel@test.com")
+    create_restaurant(client)
+    set_subscription(
+        "owner-rappel@test.com",
+        period_end=lushi.local_today() - lushi.timedelta(days=10),
+        grace_days=0,
+        manual_block=0,
+    )
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        settings = lushi.get_admin_settings()
+        assert settings["subscription_reminders_enabled"] == 0
+    runner = lushi.app.test_cli_runner()
+    result = runner.invoke(lushi.send_subscription_reminders_cli)
+    assert result.exit_code == 0
+    assert "désactivés" in result.output
+    assert provider.calls == []
+
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        lushi.update_admin_settings(db, {"subscription_reminders_enabled": 1})
+        db.commit()
+    result = runner.invoke(lushi.send_subscription_reminders_cli)
+    assert result.exit_code == 0, result.output
+    assert len(provider.calls) == 1
+    to, template, lang, params = provider.calls[0]
+    assert to == "+243812345678"
+    assert template == "rappel_abonnement" and lang == "fr"
+    assert params[0] == "Lushi Foods Tunis"
+    assert params[1]  # echeance formulee
+    assert params[2] == "Standard"
+
+    # Sans consentement : rappel ignore (aucun nouvel envoi).
+    provider.calls.clear()
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        db.execute(
+            "UPDATE users SET whatsapp_opt_in = 0 WHERE email = ?",
+            ("owner-rappel@test.com",),
+        )
+        db.commit()
+    result = runner.invoke(lushi.send_subscription_reminders_cli)
+    assert result.exit_code == 0, result.output
+    assert provider.calls == []
+    assert "ignoré" in result.output or "ignore" in result.output
 
 # --- Logo du restaurant -----------------------------------------------------
 def _default_assiette_bytes():

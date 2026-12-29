@@ -22,8 +22,8 @@ airtel_money.py             # fournisseur Airtel Money (interface PaymentProvide
 database.py                 # accès base : SQLite local ou PostgreSQL (Vercel/Neon)
 storage.py                  # stockage des images : disque local ou base PostgreSQL
 vercel.json                 # configuration du déploiement Vercel (Flask)
-requirements.txt            # Flask, reportlab, twilio, requests, cryptography, psycopg, pytest
-.env.example                # variables d'environnement (Flask, Twilio, Airtel Money, fuseau)
+requirements.txt            # Flask, reportlab, requests, cryptography, psycopg, pytest
+.env.example                # variables d'environnement (Flask, WhatsApp, Airtel Money, fuseau)
 .gitignore                  # .env, base et uploads locaux exclus de git
 frontend/
   templates/                # interface (Jinja2)
@@ -190,33 +190,52 @@ instance/uploads/           # images des plats (créé automatiquement)
 - **Partager l'app** (`/share`) : lien, copier, partage natif, WhatsApp, Facebook,
   X/Twitter, Email.
 
-## Envoi réel des messages — Twilio
+## Envoi réel des messages — WhatsApp Cloud API (Meta)
 
 Les identifiants se configurent dans le fichier local `.env` (copié depuis
 `.env.example`, jamais partagé) :
 
 ```ini
-TWILIO_ACCOUNT_SID=ACxxxxxxxx
-TWILIO_AUTH_TOKEN=xxxxxxxx
-TWILIO_FROM=+14155238886            # numéro Twilio expéditeur
-TWILIO_CHANNEL=sms                 # 'sms' ou 'whatsapp' (factures au propriétaire)
-PUBLIC_BASE_URL=https://mon-app.example   # liens de suivi (HTTPS)
+WHATSAPP_ACCESS_TOKEN=xxxxxxxx          # jeton utilisateur système Meta
+WHATSAPP_PHONE_NUMBER_ID=1234567890     # numéro expéditeur WhatsApp Business
+WHATSAPP_BUSINESS_ACCOUNT_ID=           # optionnel (WABA)
+WHATSAPP_API_VERSION=v23.0
+WHATSAPP_TEMPLATE_LANG=fr
+WHATSAPP_TEMPLATE_NEW_ORDER=nouvelle_commande
+WHATSAPP_TEMPLATE_DELIVERY_LINK=lien_livreur
+WHATSAPP_TEMPLATE_SUBSCRIPTION_REMINDER=rappel_abonnement
+WHATSAPP_VERIFY_TOKEN=                  # vérification du webhook (étape G)
+WHATSAPP_APP_SECRET=                    # signature X-Hub-Signature-256 (étape G)
+PUBLIC_BASE_URL=https://mon-app.example # liens publics (HTTPS)
 ```
 
-- **Facture au propriétaire** : une notification est **toujours** enregistrée ;
-  si Twilio est configuré, un SMS/WhatsApp est réellement envoyé, sinon statut
-  `pending`.
+- **Modèles Utility uniquement** (aucun message promotionnel) : voir
+  [`docs/whatsapp_templates.md`](docs/whatsapp_templates.md) pour les noms exacts,
+  la catégorie, les paramètres `{{1}}`… et les règles Meta. Un modèle doit être
+  créé puis **approuvé par Meta** avant tout envoi réel ; aucun modèle n'est
+  déclaré approuvé par ce dépôt.
+- **Consentement propriétaire** : la case « J'accepte de recevoir mes
+  notifications de commande sur WhatsApp » est proposée à l'inscription
+  propriétaire et modifiable dans `/owner`. Sans consentement, aucun message
+  WhatsApp n'est envoyé (statut `skipped`). Les propriétaires existants sont non
+  consentants par défaut et voient un bandeau dans leur espace.
+- **Nouvelle commande** : le propriétaire reçoit le modèle `nouvelle_commande`
+  (restaurant, n° de commande, total + devise, lien sécurisé). Aucun nom, aucune
+  adresse, aucun téléphone client ni détail de plat n'est transmis. Sans
+  fournisseur configuré, la notification reste `pending`.
 - **Lien livreur** : depuis « Suivi livreur », le propriétaire renseigne le numéro
-  WhatsApp du livreur puis clique « Envoyer par WhatsApp (Twilio) » (canal
-  WhatsApp). Sans Twilio, le bouton `wa.me` ouvre WhatsApp manuellement.
-- WhatsApp : le préfixe `whatsapp:` est ajouté automatiquement.
-- Statut notification : `sent` / `failed` / `pending` ; `provider_sid` = id Twilio.
-- Ce qui est envoyé : le **texte** de la facture (PDF en pièce jointe nécessiterait
-  une `media_url` publique).
-- **Alternative sans Twilio** : la **WhatsApp Cloud API de Meta**
-  (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_API_VERSION`).
-  Meta fournit un numéro de test gratuit ; l'app l'utilise automatiquement si
-  Twilio n'est pas configuré (envoi WhatsApp uniquement).
+  WhatsApp du livreur, coche « Le livreur accepte de recevoir ce message » puis
+  envoie le modèle `lien_livreur` (n° de commande + lien de suivi à jeton). Le
+  bouton manuel `wa.me` reste disponible gratuitement, sans compte Meta.
+- **Numéros** : normalisés en chiffres uniquement (préfixe `DEFAULT_PHONE_COUNTRY_CODE`,
+  `+243` par défaut) ; un numéro invalide produit un statut `failed` avec un
+  message clair, sans jamais casser la commande.
+- **Échecs** : statut `failed`, code et message Meta (sans secret, jeton masqué)
+  enregistrés pour les notifications ; les erreurs fréquentes (jeton 190,
+  destinataire non autorisé/test 131030, modèle absent/non approuvé, fenêtre de
+  24 h 131047) sont traduites par un message utile « Notification non envoyée ».
+- **CLI de test** : `flask whatsapp-test <numéro>` envoie un modèle de test sans
+  jamais afficher le jeton.
 
 ## Abonnements propriétaires et espace administrateur
 
@@ -393,7 +412,7 @@ Cinq écrans seulement, réservés au rôle `admin` :
    par défaut), délai de grâce par défaut, préavis, numéro Airtel Money / code
    marchand, consignes de paiement, expiration des demandes de paiement et
    tentatives max par heure, mode Airtel en **lecture seule depuis `.env`**,
-   rappels Twilio (désactivés par défaut), journal des actions admin.
+   rappels d'abonnement WhatsApp (désactivés par défaut), journal des actions admin.
 
 L'admin voit d'un propriétaire uniquement : nom, contact (e-mail / téléphone pour
 relance), nom du restaurant, formule et informations d'abonnement. Les pages admin
@@ -428,9 +447,10 @@ dépassées ou blocage manuel) :
   dans X jours » puis « En retard, blocage le … » (le délai de grâce reste
   accessible).
 
-Les rappels SMS Twilio sont **désactivés par défaut** (option dans Réglages) et ne
-partent jamais automatiquement : la commande dédiée les envoie si l'option est
-activée et Twilio configuré :
+Les rappels d'abonnement WhatsApp sont **désactivés par défaut** (option dans
+Réglages) et ne partent jamais automatiquement : la commande dédiée envoie le
+modèle Utility `rappel_abonnement` aux seuls propriétaires consentants si l'option
+est activée et WhatsApp Cloud API configuré (hors quota) :
 
 ```powershell
 .\.venv\Scripts\python.exe -m flask --app app send-subscription-reminders
@@ -588,7 +608,7 @@ vercel install neon
 # 3. Variables d'environnement Vercel (Production + Preview)
 #    SECRET_KEY (obligatoire), FLASK_DEBUG=0, PROXY_FIX_HOPS=1,
 #    SESSION_COOKIE_SECURE=1, PUBLIC_BASE_URL=https://<domaine-production>
-#    (facultatif : TWILIO_*, WHATSAPP_*, AIRTEL_*, LUSHI_CONTACT_*)
+#    (facultatif : WHATSAPP_*, VAPID_*, AIRTEL_*, LUSHI_CONTACT_*)
 
 # 4. Copier les données locales (utilisateurs, abonnements, réglages, images)
 #    vers PostgreSQL : définir DATABASE_URL puis lancer (idempotent)
@@ -610,7 +630,7 @@ Notes :
   paiements et de jetons sont recréés côté PostgreSQL.
 - Limites Vercel à connaître : corps de requête/réponse ~4,5 Mo (les exports ZIP
   et PDF volumineux peuvent être refusés), démarrages à froid, et les images
-  stockées en base consomment l'espace du forfait Neon. Les SMS/WhatsApp et
+  stockées en base consomment l'espace du forfait Neon. WhatsApp Cloud API et
   Airtel Money exigent leurs variables d'environnement respectives.
 
 ## Tests
@@ -635,6 +655,7 @@ l'API Airtel réelle.
   vérifiables sont marqués `TODO` dans `airtel_money.py` ; `AIRTEL_BASE_URL`
   permet de surcharger l'hôte. En mode manuel, aucune dépendance Airtel n'est
   requise.
-- **Envoi Twilio réel** : logique branchée et testée avec un client simulé ; la
-  livraison réelle dépend de vos identifiants et d'un numéro expéditeur valides
-  (WhatsApp nécessite un bac à sable ou un expéditeur approuvé).
+- **Envoi WhatsApp réel** : logique branchée et testée avec un faux fournisseur
+  (aucun réseau dans les tests) ; la livraison réelle dépend d'un compte Meta
+  WhatsApp Business, d'un numéro expéditeur, d'un jeton valide et de modèles
+  Utility approuvés (voir `docs/whatsapp_templates.md`).

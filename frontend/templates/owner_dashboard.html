@@ -54,6 +54,14 @@
         </div>
     {% endif %}
 
+    {% if current_user and not current_user.whatsapp_opt_in %}
+        <div class="note whatsapp-optin-banner" role="status" style="margin-bottom:1rem">
+            <strong>Notifications WhatsApp désactivées.</strong>
+            Vous ne recevrez pas de message WhatsApp pour vos commandes. Vous pouvez les activer
+            dans la carte <a href="#notifications-commandes">Notifications de commande</a> ci-dessous.
+        </div>
+    {% endif %}
+
     {% if sub_state and sub_state != 'active' %}
         {% if sub_state == 'blocked' %}
             <div class="flash error" role="alert" style="margin-bottom:1rem">
@@ -192,6 +200,31 @@
         </section>
 
         <aside class="owner-side">
+            <section class="prem-panel fx-reveal" id="notifications-commandes" aria-labelledby="order-notif-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Alertes</p>
+                        <h2 id="order-notif-title">Notifications de commande</h2>
+                    </div>
+                </header>
+                <p class="muted">
+                    Recevez une alerte à chaque nouvelle commande. Les notifications push sont
+                    gratuites ; WhatsApp est optionnel et soumis à votre accord.
+                </p>
+                <form method="post" action="{{ url_for('update_whatsapp_consent') }}" class="panel-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label class="admin-check">
+                        <input type="checkbox" name="whatsapp_opt_in" value="1"
+                               {{ 'checked' if current_user.whatsapp_opt_in else '' }}>
+                        J'accepte de recevoir mes notifications de commande sur WhatsApp
+                    </label>
+                    <button class="btn" type="submit">Enregistrer mon choix WhatsApp</button>
+                </form>
+                <p class="muted field-hint">
+                    Aucun message WhatsApp n'est envoyé sans cette case. Vous pouvez la décocher à tout moment.
+                </p>
+            </section>
+
             <section class="prem-panel fx-reveal" aria-labelledby="dishes-title">
                 <header class="panel-head">
                     <div>
@@ -299,6 +332,9 @@
                                 <span class="status-badge status-{{ 'delivered' if n.status == 'sent' else ('pending' if n.status == 'pending' else 'cancelled') }}">{{ n.status }}</span>
                                 <span class="muted">{{ n.created_at }}</span>
                                 {% if not n.read_at %}<span class="unread-dot" title="Non lue" aria-label="Non lue"></span>{% endif %}
+                                {% if n.status == 'failed' and n.error_message %}
+                                    <span class="notif-error">Notification non envoyée{% if n.error_code %} (code {{ n.error_code }}){% endif %} : {{ n.error_message }}</span>
+                                {% endif %}
                             </li>
                         {% endfor %}
                     </ul>

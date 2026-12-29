@@ -11,7 +11,7 @@
 
 <form method="post" action="{{ url_for('admin_settings') }}" class="admin-form admin-panel">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="twilio_present" value="1">
+    <input type="hidden" name="subscription_reminders_present" value="1">
 
     <section aria-labelledby="plans-settings-title">
         <p class="admin-eyebrow">// 01. Formules</p>
@@ -78,17 +78,19 @@
         </label>
     </section>
 
-    <section aria-labelledby="twilio-settings-title">
+    <section aria-labelledby="reminders-settings-title">
         <p class="admin-eyebrow">// 04. Rappels</p>
-        <h2 id="twilio-settings-title">Rappels Twilio (optionnels)</h2>
+        <h2 id="reminders-settings-title">Rappels d'abonnement WhatsApp (optionnels)</h2>
         <label class="admin-check">
-            <input type="checkbox" name="twilio_reminders_enabled" value="1"
-                   {{ 'checked' if settings.twilio_reminders_enabled else '' }}>
-            Activer les rappels SMS Twilio (désactivés par défaut)
+            <input type="checkbox" name="subscription_reminders_enabled" value="1"
+                   {{ 'checked' if settings.subscription_reminders_enabled else '' }}>
+            Activer les rappels d'abonnement par WhatsApp (désactivés par défaut)
         </label>
         <p class="admin-muted admin-small">
             Les rappels ne sont jamais envoyés automatiquement depuis les pages : lancez
-            <code>flask send-subscription-reminders</code> après avoir configuré Twilio et activé l'option.
+            <code>flask send-subscription-reminders</code> après avoir configuré WhatsApp Cloud API
+            et activé l'option. Seuls les propriétaires ayant accepté les notifications WhatsApp les
+            reçoivent (modèle Utility <code>rappel_abonnement</code>, hors quota).
         </p>
     </section>
 

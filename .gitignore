@@ -1,4 +1,4 @@
-# Secrets locaux (identifiants Twilio...)
+# Secrets locaux (jetons WhatsApp, VAPID, Airtel...)
 .env
 
 # Base de donnees et uploads locaux

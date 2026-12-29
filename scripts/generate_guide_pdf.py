@@ -36,7 +36,7 @@ SECTIONS = [
         "1. Suivi de livraison et facture",
         [
             "b|Depuis son espace proprietaire (/owner), le proprietaire clique sur « Suivi livreur » pour une commande : un lien de suivi est cree pour cette commande.",
-            "b|Le lien peut etre envoye au livreur par WhatsApp : bouton wa.me (aucun compte requis) ou envoi automatique via Twilio si le compte est configure.",
+            "b|Le lien peut etre envoye au livreur par WhatsApp : bouton wa.me (aucun compte requis) ou envoi automatique via WhatsApp Cloud API (Meta) avec l'accord du livreur.",
             "b|Page publique du livreur (/delivery/<jeton>) : adresse de livraison sur la carte, bouton « Activer ma localisation » (invite du navigateur, position en direct), itineraire Google Maps et facture PDF.",
             "b|La localisation du navigateur exige HTTPS (ou localhost) : renseignez PUBLIC_BASE_URL pour des liens utilisables depuis un telephone.",
             "b|Le jeton de FACTURE (/invoice/<jeton>.pdf) est separe du jeton de SUIVI livreur : revoquer l'un ne casse pas l'autre.",
@@ -52,7 +52,7 @@ SECTIONS = [
             "b|Seuls les comptes CLIENT peuvent commander ; les comptes proprietaire sont refuses.",
             "b|La validation genere une facture consultable (/orders/<id>/invoice), telechargeable en PDF et en HTML.",
             "b|Le PDF gere plusieurs pages si la commande est longue (en-tete de colonnes repete, noms et adresses enroules).",
-            "b|La facture est transmise au proprietaire (table notifications, SMS/WhatsApp si Twilio est configure).",
+            "b|La facture reste consultable dans l'espace proprietaire ; les notifications de commande passent par Web Push et WhatsApp Cloud API (Meta).",
         ],
     ),
     (
@@ -241,7 +241,7 @@ def build(output_path):
     for text in [
         "Installez les dependances : <font face='Courier'>.venv\\Scripts\\python -m pip install -r requirements.txt</font>",
         "Copiez <font face='Courier'>.env.example</font> vers <font face='Courier'>.env</font> puis renseignez "
-        "<font face='Courier'>SECRET_KEY</font>, <font face='Courier'>TWILIO_*</font> et "
+        "<font face='Courier'>SECRET_KEY</font>, <font face='Courier'>WHATSAPP_*</font>, <font face='Courier'>VAPID_*</font> et "
         "<font face='Courier'>PUBLIC_BASE_URL</font> si besoin.",
         "Lancez l'application : <font face='Courier'>.venv\\Scripts\\python app.py</font> puis ouvrez "
         "<font face='Courier'>http://127.0.0.1:5000</font>.",

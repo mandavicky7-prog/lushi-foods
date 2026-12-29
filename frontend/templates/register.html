@@ -84,6 +84,17 @@
             <input type="password" name="password" minlength="6" required>
         </label>
 
+        <div id="owner-whatsapp-optin" class="form-optin" {% if selected_choice == 'client' %}hidden{% endif %}>
+            <label class="admin-check">
+                <input type="checkbox" name="whatsapp_opt_in" value="1"
+                       {{ 'checked' if form.get('whatsapp_opt_in') in ('1', 'on', 'true', 'yes') else '' }}>
+                J'accepte de recevoir mes notifications de commande sur WhatsApp
+            </label>
+            <p class="muted field-hint">
+                Optionnel et modifiable dans votre espace propriétaire. Sans cette case, aucun message WhatsApp n'est envoyé.
+            </p>
+        </div>
+
         <fieldset class="customer">
             <legend>Position sur la carte (optionnel)</legend>
             <p class="muted">Activez la localisation (ou saisissez les coordonnées) : elle servira
@@ -107,13 +118,25 @@
     <script src="{{ url_for('static', filename='location.js') }}" defer></script>
     <script>
     (function () {
+        var optin = document.getElementById('owner-whatsapp-optin');
+        function syncOptin() {
+            var checked = document.querySelector('.plan-card input[type="radio"]:checked');
+            var isOwner = checked && checked.value !== 'client';
+            if (optin) optin.hidden = !isOwner;
+            if (optin && !isOwner) {
+                var box = optin.querySelector('input[type="checkbox"]');
+                if (box) box.checked = false;
+            }
+        }
         document.querySelectorAll('.plan-card input[type="radio"]').forEach(function (radio) {
             radio.addEventListener('change', function () {
                 document.querySelectorAll('.plan-card').forEach(function (card) {
                     card.classList.toggle('selected', card.contains(radio) && radio.checked);
                 });
+                syncOptin();
             });
         });
+        syncOptin();
     })();
     </script>
 {% endblock %}

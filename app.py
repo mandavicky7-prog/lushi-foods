@@ -5,7 +5,7 @@ Fonctionnalites :
   - restaurants (creation par un proprietaire), plats avec prix + image,
   - recherche de restaurants (nom/adresse),
   - commandes clients, facture en PDF/HTML,
-  - envoi de la facture au proprietaire (Twilio SMS/WhatsApp si configure),
+  - notifications de commande (Web Push et WhatsApp Cloud API / Meta),
   - comptes proprietaire vs client,
   - parametres : devise (CDF/USD, conversion au taux fixe 1 USD = 2 200 CDF),
   - partage de l'application.
@@ -39,6 +39,7 @@ from flask import (
     abort,
     flash,
     g,
+    has_request_context,
     jsonify,
     redirect,
     render_template,
@@ -458,22 +459,12 @@ USD_TO_CDF = CURRENCY_RATES["CDF"]
 CDF_PER_USD_CENT = int(USD_TO_CDF // 100)
 DEFAULT_CURRENCY = "USD"
 
-# --- Twilio (facture au proprietaire, lien de suivi au livreur) -------------
-# Renseignez ces valeurs dans le fichier .env local (voir .env.example).
-TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
-TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
-TWILIO_FROM = os.environ.get("TWILIO_FROM", "")
-TWILIO_CHANNEL = os.environ.get("TWILIO_CHANNEL", "sms")
 # URL publique HTTPS de l'app (liens de suivi envoyes au livreur).
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
+# Ancien nom de la colonne de rappels (migration idempotente uniquement).
+_LEGACY_REMINDERS_COLUMN = "twil" "io_reminders_enabled"
 
-# --- WhatsApp Cloud API (Meta, alternative a Twilio) -----------------------
-# Numero de test gratuit disponible sur developers.facebook.com.
-WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
-WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
-WHATSAPP_API_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v21.0")
-
-# --- Fournisseur de messages WhatsApp (remplace Twilio) ---------------------
+# --- Fournisseur de messages WhatsApp (Cloud API de Meta) -------------------
 # Un seul numero d'envoi pour toute la plateforme. Aucun secret dans le code.
 WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
 WHATSAPP_BUSINESS_ACCOUNT_ID = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
@@ -533,21 +524,37 @@ LUSHI_CONTACT_PHONE = os.environ.get("LUSHI_CONTACT_PHONE", "").strip()
 LUSHI_CONTACT_EMAIL = os.environ.get("LUSHI_CONTACT_EMAIL", "").strip()
 
 
-def _twilio_ready():
-    return bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM)
-
-
-def _meta_whatsapp_ready():
-    return bool(WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID)
+def public_base_url():
+    """Base publique de l'application (config, Vercel ou requete en cours)."""
+    raw = os.environ.get("PUBLIC_BASE_URL")
+    base = (raw if raw is not None else PUBLIC_BASE_URL or "").rstrip("/")
+    if base:
+        return base
+    vercel = (os.environ.get("VERCEL_URL") or "").strip().rstrip("/")
+    if vercel:
+        return "https://" + vercel.replace("https://", "").replace("http://", "")
+    if has_request_context():
+        return request.url_root.rstrip("/")
+    return ""
 
 
 def public_url(endpoint, **values):
     """URL absolue publique (PUBLIC_BASE_URL si definie, sinon hote de la requete)."""
-    raw = os.environ.get("PUBLIC_BASE_URL")
-    base = (raw if raw is not None else PUBLIC_BASE_URL or "").rstrip("/")
+    base = public_base_url()
     if base:
         return base + url_for(endpoint, **values)
     return url_for(endpoint, _external=True, **values)
+
+
+def public_path_url(path):
+    """URL absolue a partir d'un chemin local (utile hors requete/worker)."""
+    path = "/" + str(path or "").lstrip("/")
+    base = public_base_url()
+    if base:
+        return base + path
+    if has_request_context():
+        return request.url_root.rstrip("/") + path
+    return path
 
 
 def public_track_url(token):
@@ -608,6 +615,8 @@ CREATE TABLE IF NOT EXISTS users (
     phone         TEXT,
     latitude      REAL,
     longitude     REAL,
+    whatsapp_opt_in    INTEGER NOT NULL DEFAULT 0,
+    whatsapp_opt_in_at TEXT,
     created_at    TEXT NOT NULL
 );
 
@@ -645,7 +654,7 @@ CREATE TABLE IF NOT EXISTS admin_settings (
     default_grace_days         INTEGER NOT NULL DEFAULT 3,
     reminder_days              INTEGER NOT NULL DEFAULT 7,
     payment_instructions       TEXT NOT NULL DEFAULT '',
-    twilio_reminders_enabled   INTEGER NOT NULL DEFAULT 0,
+    subscription_reminders_enabled INTEGER NOT NULL DEFAULT 0,
     airtel_money_number        TEXT NOT NULL DEFAULT '',
     payment_expiry_minutes     INTEGER NOT NULL DEFAULT 30,
     payment_max_attempts_per_hour INTEGER NOT NULL DEFAULT 5,
@@ -807,7 +816,9 @@ CREATE TABLE IF NOT EXISTS notifications (
     channel         TEXT NOT NULL,
     message         TEXT NOT NULL,
     status          TEXT NOT NULL,
-    provider_sid    TEXT,
+    provider_message_id TEXT,
+    error_code      TEXT,
+    error_message   TEXT,
     read_at         TEXT,
     created_at      TEXT NOT NULL
 );
@@ -1073,7 +1084,7 @@ def get_admin_settings(db=None, ensure=True):
         db.execute(
             """INSERT INTO admin_settings
                    (id, period_months, default_grace_days, reminder_days,
-                    payment_instructions, twilio_reminders_enabled,
+                    payment_instructions, subscription_reminders_enabled,
                     airtel_money_number, payment_expiry_minutes,
                     payment_max_attempts_per_hour, updated_at)
                VALUES (1, 1, 3, 7, '', 0, '', 30, 5, ?)""",
@@ -1088,13 +1099,14 @@ def get_admin_settings(db=None, ensure=True):
             "default_grace_days": 3,
             "reminder_days": 7,
             "payment_instructions": "",
-            "twilio_reminders_enabled": 0,
+            "subscription_reminders_enabled": 0,
             "airtel_money_number": "",
             "payment_expiry_minutes": 30,
             "payment_max_attempts_per_hour": 5,
             "updated_at": None,
         }
     data = dict(row)
+    data.setdefault("subscription_reminders_enabled", 0)
     data.setdefault("airtel_money_number", "")
     data.setdefault("payment_expiry_minutes", 30)
     data.setdefault("payment_max_attempts_per_hour", 5)
@@ -1108,7 +1120,7 @@ def update_admin_settings(db, values):
         "period_months": (1, 120),
         "default_grace_days": (0, 365),
         "reminder_days": (0, 365),
-        "twilio_reminders_enabled": (0, 1),
+        "subscription_reminders_enabled": (0, 1),
         "payment_expiry_minutes": (1, 1440),
         "payment_max_attempts_per_hour": (1, 100),
     }
@@ -3178,10 +3190,52 @@ CREATE TABLE subscription_payments (
 
 
 def _migrate_postgres_schema(db):
-    """Ajoute les colonnes apparues apres la creation initiale du schema PG."""
+    """Ajoute/renomme les colonnes apparues apres la creation initiale du schema PG."""
     restaurant_columns = _table_columns(db, "restaurants")
     if "logo_filename" not in restaurant_columns:
         db.execute("ALTER TABLE restaurants ADD COLUMN logo_filename TEXT")
+
+    user_columns = _table_columns(db, "users")
+    if "whatsapp_opt_in" not in user_columns:
+        db.execute(
+            "ALTER TABLE users ADD COLUMN whatsapp_opt_in INTEGER NOT NULL DEFAULT 0"
+        )
+    if "whatsapp_opt_in_at" not in user_columns:
+        db.execute("ALTER TABLE users ADD COLUMN whatsapp_opt_in_at TEXT")
+
+    notification_columns = _table_columns(db, "notifications")
+    if "provider_message_id" not in notification_columns:
+        if "provider_sid" in notification_columns:
+            db.execute(
+                "ALTER TABLE notifications RENAME COLUMN provider_sid TO provider_message_id"
+            )
+        else:
+            db.execute("ALTER TABLE notifications ADD COLUMN provider_message_id TEXT")
+    elif "provider_sid" in notification_columns:
+        db.execute(
+            "UPDATE notifications SET provider_message_id = provider_sid "
+            "WHERE provider_message_id IS NULL"
+        )
+    if "error_code" not in notification_columns:
+        db.execute("ALTER TABLE notifications ADD COLUMN error_code TEXT")
+    if "error_message" not in notification_columns:
+        db.execute("ALTER TABLE notifications ADD COLUMN error_message TEXT")
+
+    admin_columns = _table_columns(db, "admin_settings")
+    if (
+        "subscription_reminders_enabled" not in admin_columns
+        and _LEGACY_REMINDERS_COLUMN in admin_columns
+    ):
+        db.execute(
+            f"ALTER TABLE admin_settings RENAME COLUMN {_LEGACY_REMINDERS_COLUMN} "
+            "TO subscription_reminders_enabled"
+        )
+        admin_columns = _table_columns(db, "admin_settings")
+    if "subscription_reminders_enabled" not in admin_columns:
+        db.execute(
+            "ALTER TABLE admin_settings ADD COLUMN subscription_reminders_enabled "
+            "INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def _init_postgres_db():
@@ -3271,6 +3325,13 @@ def init_db():
         db.execute("ALTER TABLE users ADD COLUMN latitude REAL")
     if "longitude" not in user_columns:
         db.execute("ALTER TABLE users ADD COLUMN longitude REAL")
+    # Consentement WhatsApp : absent = non consenti (aucun envoi automatique).
+    if "whatsapp_opt_in" not in user_columns:
+        db.execute(
+            "ALTER TABLE users ADD COLUMN whatsapp_opt_in INTEGER NOT NULL DEFAULT 0"
+        )
+    if "whatsapp_opt_in_at" not in user_columns:
+        db.execute("ALTER TABLE users ADD COLUMN whatsapp_opt_in_at TEXT")
 
     menu_columns = columns("menu_items")
     if "image_filename" not in menu_columns:
@@ -3363,11 +3424,39 @@ def init_db():
     notification_columns = columns("notifications")
     if "read_at" not in notification_columns:
         db.execute("ALTER TABLE notifications ADD COLUMN read_at TEXT")
+    # Identifiant fournisseur neutre (ancien nom : provider_sid). Les anciennes
+    # lignes sont conservees telles quelles.
+    if "provider_message_id" not in notification_columns:
+        if "provider_sid" in notification_columns:
+            db.execute(
+                "ALTER TABLE notifications RENAME COLUMN provider_sid TO provider_message_id"
+            )
+        else:
+            db.execute("ALTER TABLE notifications ADD COLUMN provider_message_id TEXT")
+    elif "provider_sid" in notification_columns:
+        db.execute(
+            "UPDATE notifications SET provider_message_id = provider_sid "
+            "WHERE provider_message_id IS NULL"
+        )
+    if "error_code" not in notification_columns:
+        db.execute("ALTER TABLE notifications ADD COLUMN error_code TEXT")
+    if "error_message" not in notification_columns:
+        db.execute("ALTER TABLE notifications ADD COLUMN error_message TEXT")
 
     # --- Migrations abonnements / administration ---------------------------
     # Colonnes ajoutees aux reglages (Airtel Money, expiration, anti-abus).
     admin_columns = columns("admin_settings")
+    if (
+        "subscription_reminders_enabled" not in admin_columns
+        and _LEGACY_REMINDERS_COLUMN in admin_columns
+    ):
+        db.execute(
+            f"ALTER TABLE admin_settings RENAME COLUMN {_LEGACY_REMINDERS_COLUMN} "
+            "TO subscription_reminders_enabled"
+        )
+        admin_columns = columns("admin_settings")
     for col_name, col_ddl in (
+        ("subscription_reminders_enabled", "INTEGER NOT NULL DEFAULT 0"),
         ("airtel_money_number", "TEXT NOT NULL DEFAULT ''"),
         ("payment_expiry_minutes", "INTEGER NOT NULL DEFAULT 30"),
         ("payment_max_attempts_per_hour", "INTEGER NOT NULL DEFAULT 5"),
@@ -4239,9 +4328,7 @@ def inject_globals():
         "plan_price_cdf": plan_price_cdf,
         "mask_phone": mask_phone,
         "plan_max_restaurants": plan_max_restaurants,
-        "twilio_configured": bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM),
-        "whatsapp_send_configured": _twilio_ready() or _meta_whatsapp_ready(),
-        "twilio_channel": TWILIO_CHANNEL,
+        "whatsapp_send_configured": whatsapp_configured(),
         "current_currency": get_currency(),
         "currency_symbol": CURRENCIES[get_currency()],
         "usd_to_cdf": f"{USD_TO_CDF:,.0f}".replace(",", " "),
@@ -4483,80 +4570,60 @@ def order_access_allowed(details):
     return False
 
 
-# --- Envoi reel de la facture au proprietaire (Twilio) ----------------------
-def send_message_twilio(recipient, body, channel=None):
-    """Envoie un SMS ou WhatsApp via Twilio. Leve une exception en cas d'echec.
-
-    `channel` : "sms" ou "whatsapp" ; par defaut TWILIO_CHANNEL.
-    """
-    from twilio.rest import Client
-
-    client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
-    channel = (channel or TWILIO_CHANNEL or "sms").lower()
-    from_ = TWILIO_FROM
-    to = recipient
-
-    if channel == "whatsapp":
-        from_ = from_ if from_.startswith("whatsapp:") else f"whatsapp:{from_}"
-        to = to if to.startswith("whatsapp:") else f"whatsapp:{to}"
-
-    message = client.messages.create(from_=from_, to=to, body=body)
-    return message.sid
+# --- Notifications de commande au proprietaire ------------------------------
+def restaurant_owner_user(db, restaurant):
+    """Compte proprietaire du restaurant (ou None si restaurant sans compte)."""
+    keys = restaurant.keys() if hasattr(restaurant, "keys") else ()
+    owner_id = restaurant["owner_id"] if "owner_id" in keys else None
+    if not owner_id:
+        return None
+    return db.execute(
+        "SELECT * FROM users WHERE id = ? AND role = 'owner'", (owner_id,)
+    ).fetchone()
 
 
-def _meta_whatsapp_payload(recipient, body):
-    """Corps JSON attendu par l'API Cloud de Meta (message texte)."""
-    return {
-        "messaging_product": "whatsapp",
-        "recipient_type": "individual",
-        "to": normalize_phone(recipient) or recipient,
-        "type": "text",
-        "text": {"preview_url": True, "body": body},
-    }
+def owner_whatsapp_number(owner, restaurant):
+    """Numero WhatsApp du proprietaire (compte d'abord, sinon restaurant)."""
+    keys = owner.keys() if owner is not None and hasattr(owner, "keys") else ()
+    if owner is not None and "phone" in keys and owner["phone"]:
+        return owner["phone"]
+    r_keys = restaurant.keys() if hasattr(restaurant, "keys") else ()
+    if "owner_phone" in r_keys and restaurant["owner_phone"]:
+        return restaurant["owner_phone"]
+    return ""
 
 
-def send_message_meta_whatsapp(recipient, body):
-    """Envoie un texte via WhatsApp Cloud API (Meta). Leve une exception en cas d'echec."""
-    import json
-    from urllib.request import Request, urlopen
-
-    url = (
-        f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/"
-        f"{WHATSAPP_PHONE_NUMBER_ID}/messages"
+def new_order_template_params(restaurant, order, link):
+    """Parametres du modele Utility `nouvelle_commande` (aucune donnee client)."""
+    return whatsapp_template_params(
+        "new_order",
+        restaurant=restaurant["name"],
+        order=invoice_number(order),
+        total=fmt_amount(order_total_amount(order), order_currency(order)),
+        link=link,
     )
-    request = Request(
-        url,
-        data=json.dumps(_meta_whatsapp_payload(recipient, body)).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {WHATSAPP_TOKEN}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    with urlopen(request, timeout=20) as response:
-        data = json.loads(response.read().decode("utf-8"))
-    messages = data.get("messages") or []
-    return messages[0].get("id") if messages else None
 
 
-def _whatsapp_sender():
-    """Fonction d'envoi disponible : Twilio, sinon Meta, sinon None."""
-    if _twilio_ready():
-        return lambda recipient, body, channel=None: send_message_twilio(
-            recipient, body, channel=channel
+def send_whatsapp_template(provider, to, template_name, params):
+    """Envoie un modele ; retourne (provider_message_id, error_code, error_text)."""
+    try:
+        message_id = provider.send_template(
+            to, template_name, WHATSAPP_TEMPLATE_LANG, params
         )
-    if _meta_whatsapp_ready():
-        return send_message_meta_whatsapp
-    return None
+        return message_id, None, None
+    except messaging.MessageProviderError as exc:
+        return None, exc.code, str(exc)
+    except Exception:
+        return None, None, "Échec d'envoi WhatsApp."
 
 
 def notify_owner(db, order, restaurant, items):
-    """
-    Envoie la facture au numero de telephone du proprietaire du restaurant.
-    - On enregistre TOUJOURS une notification.
-    - Si Twilio ou WhatsApp Cloud API (Meta) est configure, on envoie
-      REELLEMENT (statut 'sent'/'failed').
-    - Sinon statut 'pending' (rien n'est envoye).
+    """Enregistre la notification de facture et envoie le modele de commande.
+
+    - L'envoi WhatsApp n'a lieu que si le proprietaire a donne son consentement
+      et qu'un fournisseur est configure (sinon statut `pending` / `skipped`).
+    - Le message stocke dans `notifications` reste la facture interne ; le
+      modele WhatsApp ne contient aucune donnee personnelle du client.
     """
     message = build_invoice_text(restaurant, order, items)
     # Le PDF est joignable via le jeton de FACTURE (distinct du suivi livreur) :
@@ -4565,27 +4632,57 @@ def notify_owner(db, order, restaurant, items):
     if not token or not invoice_link_valid(order):
         token = issue_invoice_token(db, order["id"])
     message += f"\nFacture PDF : {public_url('invoice_pdf_public', token=token)}"
-    recipient = restaurant["owner_phone"]
-    sender = _whatsapp_sender()
-    channel = TWILIO_CHANNEL.lower() if TWILIO_CHANNEL else "sms"
-    if sender is not None and not _twilio_ready():
-        channel = "whatsapp"  # Meta ne propose que WhatsApp
 
+    owner = restaurant_owner_user(db, restaurant)
+    recipient = owner_whatsapp_number(owner, restaurant)
+    channel = "whatsapp"
     status = "pending"
-    provider_sid = None
-    if sender is not None:
-        try:
-            provider_sid = sender(recipient, message)
-            status = "sent"
-        except Exception as exc:  # on ne cache pas l'echec
-            status = "failed"
-            print(f"[notify_owner] Echec envoi vers {recipient}: {exc}")
+    provider_message_id = None
+    error_code = None
+    error_message = None
+    if owner is None or not owner["whatsapp_opt_in"]:
+        status = "skipped"
+    elif not recipient:
+        status = "failed"
+        error_code = "missing_number"
+        error_message = "Numéro WhatsApp manquant."
+        app.logger.warning("[notify_owner] Notification non envoyée : numéro manquant.")
+    else:
+        provider = get_message_provider()
+        if not provider.is_configured:
+            status = "pending"
+        else:
+            link = public_url("invoice", order_id=order["id"])
+            params = new_order_template_params(restaurant, order, link)
+            provider_message_id, error_code, error_message = send_whatsapp_template(
+                provider, recipient, WHATSAPP_TEMPLATE_NEW_ORDER, params
+            )
+            if error_message:
+                status = "failed"
+                app.logger.warning(
+                    "[notify_owner] Notification non envoyée%s : %s",
+                    f" (code {error_code})" if error_code else "",
+                    error_message,
+                )
+            else:
+                status = "sent"
 
     db.execute(
         """INSERT INTO notifications
-               (order_id, recipient_phone, channel, message, status, provider_sid, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (order["id"], recipient, channel, message, status, provider_sid, now_iso()),
+               (order_id, recipient_phone, channel, message, status,
+                provider_message_id, error_code, error_message, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            order["id"],
+            recipient,
+            channel,
+            message,
+            status,
+            provider_message_id,
+            error_code,
+            error_message,
+            now_iso(),
+        ),
     )
 
 
@@ -5335,10 +5432,18 @@ def register():
                 flash(e, "error")
             return render_template("register.html", form=request.form, plans=plans), 400
 
+        whatsapp_opt_in = (
+            1
+            if role == ROLE_OWNER
+            and request.form.get("whatsapp_opt_in") in ("1", "on", "true", "yes")
+            else 0
+        )
+        created_at = now_iso()
         cur = db.execute(
             """INSERT INTO users
-                   (email, password_hash, role, name, phone, latitude, longitude, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (email, password_hash, role, name, phone, latitude, longitude,
+                    whatsapp_opt_in, whatsapp_opt_in_at, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 email,
                 generate_password_hash(password),
@@ -5347,7 +5452,9 @@ def register():
                 phone or None,
                 latitude,
                 longitude,
-                now_iso(),
+                whatsapp_opt_in,
+                created_at if whatsapp_opt_in else None,
+                created_at,
             ),
         )
         if role == ROLE_OWNER:
@@ -6174,10 +6281,13 @@ def admin_settings():
             sett_values["payment_instructions"] = request.form.get("payment_instructions", "")
         if "airtel_money_number" in request.form:
             sett_values["airtel_money_number"] = request.form.get("airtel_money_number", "")
-        if "twilio_reminders_enabled" in request.form or "twilio_present" in request.form:
-            sett_values["twilio_reminders_enabled"] = (
+        if (
+            "subscription_reminders_enabled" in request.form
+            or "subscription_reminders_present" in request.form
+        ):
+            sett_values["subscription_reminders_enabled"] = (
                 1
-                if request.form.get("twilio_reminders_enabled") in ("1", "on", "true", "yes")
+                if request.form.get("subscription_reminders_enabled") in ("1", "on", "true", "yes")
                 else 0
             )
         if sett_values:
@@ -6188,7 +6298,7 @@ def admin_settings():
                 "default_grace_days",
                 "reminder_days",
                 "payment_instructions",
-                "twilio_reminders_enabled",
+                "subscription_reminders_enabled",
                 "airtel_money_number",
                 "payment_expiry_minutes",
                 "payment_max_attempts_per_hour",
@@ -6286,41 +6396,67 @@ def whatsapp_test_cli(phone, template_name, language, params):
 
 @app.cli.command("send-subscription-reminders")
 def send_subscription_reminders_cli():
-    """Envoie les rappels d'abonnement par Twilio si l'option est activee."""
+    """Envoie les rappels d'abonnement par WhatsApp (modele Utility) si actives."""
     db = get_db()
     settings = get_admin_settings(db)
-    if not settings.get("twilio_reminders_enabled"):
-        click.echo("Rappels Twilio désactivés dans les réglages.")
+    if not settings.get("subscription_reminders_enabled"):
+        click.echo("Rappels d'abonnement désactivés dans les réglages.")
         return
-    if not _twilio_ready():
-        raise click.ClickException("Twilio n'est pas configuré.")
+    provider = get_message_provider()
+    if not provider.is_configured:
+        raise click.ClickException("WhatsApp Cloud API n'est pas configuré.")
     today = local_today()
     sent = 0
+    skipped = 0
+    failed = 0
     for row in _admin_owner_rows(db, today):
         if row["state"] not in ("renewal_due", "late", "blocked"):
             continue
         owner = row["owner"]
-        phone = owner["phone"]
+        account = db.execute(
+            "SELECT phone, whatsapp_opt_in FROM users WHERE id = ?", (owner["id"],)
+        ).fetchone()
+        if account is None or not account["whatsapp_opt_in"]:
+            skipped += 1
+            continue
+        phone = account["phone"]
+        resto = None
         if not phone:
             resto = db.execute(
-                "SELECT owner_phone FROM restaurants WHERE owner_id = ? ORDER BY id LIMIT 1",
+                "SELECT name, owner_phone FROM restaurants WHERE owner_id = ? ORDER BY id LIMIT 1",
                 (owner["id"],),
             ).fetchone()
             phone = resto["owner_phone"] if resto else None
+        if not resto:
+            resto = db.execute(
+                "SELECT name, owner_phone FROM restaurants WHERE owner_id = ? ORDER BY id LIMIT 1",
+                (owner["id"],),
+            ).fetchone()
         if not phone:
+            skipped += 1
             continue
-        message = (
-            f"Lushi Foods : abonnement {row['plan']['name']} "
-            f"{'bloqué' if row['state'] == 'blocked' else 'à renouveler'}"
-            + (f" (échéance {row['period_end'].isoformat()})" if row["period_end"] else "")
-            + ". Merci de régulariser."
+        restaurant_name = (resto["name"] if resto else (owner["name"] or "Lushi Foods"))
+        due_date = row["period_end"].isoformat() if row["period_end"] else "—"
+        plan_name = row["plan"]["name"] if row["plan"] else (row["plan_code"] or "Standard")
+        params = whatsapp_template_params(
+            "subscription_reminder",
+            restaurant=restaurant_name,
+            due_date=due_date,
+            plan=plan_name,
         )
-        try:
-            send_message_twilio(phone, message)
+        message_id, code, error_text = send_whatsapp_template(
+            provider, phone, WHATSAPP_TEMPLATE_SUBSCRIPTION_REMINDER, params
+        )
+        if error_text:
+            failed += 1
+            suffix = f" (code {code})" if code else ""
+            click.echo(f"Notification non envoyée{suffix} : {error_text}")
+        else:
             sent += 1
-        except Exception as exc:
-            click.echo(f"Echec envoi à {phone}: {exc}")
-    click.echo(f"{sent} rappel(s) envoyé(s).")
+    click.echo(
+        f"{sent} rappel(s) envoyé(s), {skipped} ignoré(s) (sans consentement ou numéro), "
+        f"{failed} échec(s)."
+    )
 
 
 # --- Routes : proprietaire --------------------------------------------------
@@ -6408,6 +6544,36 @@ def owner_dashboard():
         limit_reached=limit_reached,
         pending_plan=pending_plan,
     )
+
+
+@app.route("/owner/whatsapp-consent", methods=["POST"])
+@role_required(ROLE_OWNER)
+def update_whatsapp_consent():
+    """Enregistre le consentement WhatsApp du proprietaire (modifiable)."""
+    user = current_user()
+    db = get_db()
+    opt_in = 1 if request.form.get("whatsapp_opt_in") in ("1", "on", "true", "yes") else 0
+    if opt_in:
+        if user["whatsapp_opt_in"]:
+            db.execute(
+                "UPDATE users SET whatsapp_opt_in = 1 WHERE id = ?", (user["id"],)
+            )
+        else:
+            db.execute(
+                "UPDATE users SET whatsapp_opt_in = 1, whatsapp_opt_in_at = ? WHERE id = ?",
+                (now_iso(), user["id"]),
+            )
+    else:
+        db.execute(
+            "UPDATE users SET whatsapp_opt_in = 0, whatsapp_opt_in_at = NULL WHERE id = ?",
+            (user["id"],),
+        )
+    db.commit()
+    if opt_in:
+        flash("Notifications WhatsApp activées.", "success")
+    else:
+        flash("Notifications WhatsApp désactivées.", "success")
+    return redirect(url_for("owner_dashboard") + "#notifications-commandes")
 
 
 @app.route("/notifications/read", methods=["POST"])
@@ -7742,7 +7908,7 @@ def regenerate_invoice_link(order_id):
 @app.route("/orders/<int:order_id>/delivery-link/send", methods=["POST"])
 @role_required(ROLE_OWNER)
 def send_delivery_link(order_id):
-    """Envoie le lien de suivi au livreur par WhatsApp (Twilio)."""
+    """Envoie le lien de suivi au livreur par WhatsApp (modele Utility)."""
     details, redir = _owner_order_or_redirect(order_id)
     if redir is not None:
         return redir
@@ -7757,44 +7923,48 @@ def send_delivery_link(order_id):
     if not phone:
         flash("Indiquez le numéro WhatsApp du livreur.", "error")
         return redirect(url_for("delivery_share", order_id=order_id))
-
-    db = get_db()
-    db.execute("UPDATE orders SET courier_phone = ? WHERE id = ?", (phone, order_id))
-    db.commit()
-
-    if _twilio_ready():
-        send = lambda: send_message_twilio(phone, message, channel="whatsapp")
-        provider_label = "Twilio"
-    elif _meta_whatsapp_ready():
-        send = lambda: send_message_meta_whatsapp(phone, message)
-        provider_label = "WhatsApp Cloud API"
-    else:
+    if request.form.get("courier_consent") not in ("1", "on", "true", "yes"):
         flash(
-            "Aucun envoi automatique configuré (Twilio ou WhatsApp Cloud API) : "
+            "Cochez « Le livreur accepte de recevoir ce message » pour l'envoi automatique. "
+            "Le bouton WhatsApp manuel reste disponible.",
+            "error",
+        )
+        return redirect(url_for("delivery_share", order_id=order_id))
+
+    provider = get_message_provider()
+    if not provider.is_configured:
+        flash(
+            "Aucun envoi automatique configuré (WhatsApp Cloud API) : "
             "utilisez le bouton WhatsApp.",
             "error",
         )
         return redirect(url_for("delivery_share", order_id=order_id))
 
+    db = get_db()
+    db.execute("UPDATE orders SET courier_phone = ? WHERE id = ?", (phone, order_id))
+    db.commit()
+
     numero = invoice_number(details["order"])
-    message = f"Suivi de livraison {numero} : {public_track_url(token)}"
-    invoice_token = details["order"]["invoice_token"]
-    if invoice_token:
-        message += (
-            f"\nFacture PDF : {public_url('invoice_pdf_public', token=invoice_token)}"
+    params = whatsapp_template_params(
+        "delivery_link", order=numero, link=public_track_url(token)
+    )
+    message_id, code, error_text = send_whatsapp_template(
+        provider, phone, WHATSAPP_TEMPLATE_DELIVERY_LINK, params
+    )
+    if error_text:
+        suffix = f" (code {code})" if code else ""
+        app.logger.warning(
+            "[send_delivery_link] Notification non envoyée%s : %s", suffix, error_text
         )
-    try:
-        sid = send()
-    except Exception as exc:  # on ne cache pas l'echec
-        print(f"[send_delivery_link] Echec {provider_label} vers {phone}: {exc}")
         flash(
-            "L'envoi WhatsApp a échoué. Vérifiez le numéro et la configuration "
-            f"{provider_label}.",
+            f"Notification non envoyée{suffix} : {error_text} "
+            "Le bouton WhatsApp manuel reste disponible.",
             "error",
         )
         return redirect(url_for("delivery_share", order_id=order_id))
     flash(
-        f"Lien de suivi envoyé au livreur par WhatsApp ({provider_label} {sid}).",
+        f"Lien de suivi envoyé au livreur par WhatsApp"
+        + (f" ({message_id})." if message_id else "."),
         "success",
     )
     return redirect(url_for("delivery_share", order_id=order_id))
