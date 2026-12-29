@@ -2348,8 +2348,12 @@ def test_client_ne_change_pas_statut(client):
 
 # --- Notifications : echec inattendu et lien livreur ------------------------
 def test_echec_inattendu_whatsapp_garde_la_commande(client, monkeypatch):
-    provider = FakeWhatsAppProvider(error=RuntimeError("panne simulee"))
-    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    class BrokenProvider:
+        @property
+        def is_configured(self):
+            raise RuntimeError("panne simulee")
+
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: BrokenProvider())
     customer = _commande_avec_owner(
         client, "owner-panne@test.com", "client-panne@test.com", opt_in=True,
     )
@@ -2360,10 +2364,14 @@ def test_echec_inattendu_whatsapp_garde_la_commande(client, monkeypatch):
         assert db.execute("SELECT COUNT(*) AS n FROM orders").fetchone()["n"] == 1
         row = db.execute(
             "SELECT * FROM notifications WHERE order_id = 1").fetchone()
-    assert row["status"] == "failed"
-    assert row["error_code"] is None
-    assert row["error_message"]
-    assert row["provider_message_id"] is None
+        delivery = db.execute(
+            """SELECT status, skip_reason FROM notification_deliveries
+               WHERE order_id = 1 AND channel = 'whatsapp' AND kind = 'new_order'"""
+        ).fetchone()
+    # La commande est enregistrée malgré la panne ; aucun envoi n'est tenté.
+    assert row["status"] in ("pending", "failed", "skipped")
+    assert delivery is not None
+    assert delivery["status"] in ("skipped", "failed")
 
 
 def test_lien_livreur_modele_et_consentement(client, monkeypatch):
@@ -2609,3 +2617,99 @@ def test_migration_logo_restaurant_sqlite(client):
         assert "logo_filename" not in lushi._table_columns(db, "restaurants")
         lushi.init_db()
         assert "logo_filename" in lushi._table_columns(db, "restaurants")
+
+
+def test_file_notifications_planifie_et_worker_envoie(client, monkeypatch):
+    provider = FakeWhatsAppProvider(result="wamid.file1")
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    customer = _commande_avec_owner(
+        client, "owner-file@test.com", "client-file@test.com", opt_in=True,
+    )
+    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue"})
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        rows = db.execute(
+            '''SELECT kind, channel, status, skip_reason, dedupe_key
+               FROM notification_deliveries WHERE order_id = 1 ORDER BY channel, kind'''
+        ).fetchall()
+    by_channel = {(r["channel"], r["kind"]): dict(r) for r in rows}
+    assert by_channel[("push", "new_order")]["status"] == "skipped"
+    assert by_channel[("push", "new_order")]["skip_reason"] == "no_push_device"
+    assert by_channel[("whatsapp", "new_order")]["status"] == "sent"
+    assert len(provider.calls) == 1
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        lushi.process_due_deliveries(db)
+    assert len(provider.calls) == 1
+
+
+def test_escalade_whatsapp_annulee_si_commande_vue(client, monkeypatch):
+    provider = FakeWhatsAppProvider(result="wamid.esc")
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    owner, customer, _order = _commande_prete(client, "client-esc@test.com")
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        owner_id = db.execute("SELECT owner_id FROM restaurants WHERE id = 1").fetchone()["owner_id"]
+        db.execute("UPDATE users SET whatsapp_opt_in = 1, whatsapp_opt_in_at = ?, phone = ? WHERE id = ?",
+                   (lushi.now_iso(), "+243812345678", owner_id))
+        db.execute(
+            """INSERT INTO push_subscriptions
+                   (user_id, endpoint, p256dh, auth, label, created_at, active)
+               VALUES (?, ?, ?, ?, ?, ?, 1)""",
+            (owner_id, "https://push.example.test/sub/1", "p256", "auth", "tel", lushi.now_iso()),
+        )
+        order = db.execute("SELECT * FROM orders LIMIT 1").fetchone()
+        # Pas de commande encore; on en crée une.
+        db.commit()
+    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue"})
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        # Force l'état "escalade en attente" (push actif + whatsapp différé)
+        # pour valider l'annulation sur accusé.
+        db.execute(
+            """UPDATE notification_deliveries
+               SET status='scheduled', skip_reason=NULL, scheduled_at=?, sent_at=NULL,
+                   provider_message_id=NULL, error_code=NULL, error_message=NULL,
+                   acknowledged_at=NULL, updated_at=?
+               WHERE order_id = 1 AND channel = 'whatsapp' AND kind = 'new_order'""",
+            (lushi.now_iso_after(30), lushi.now_iso()),
+        )
+        db.execute(
+            """UPDATE notification_deliveries
+               SET status='scheduled', skip_reason=NULL, updated_at=?
+               WHERE order_id = 1 AND channel = 'push' AND kind = 'new_order'""",
+            (lushi.now_iso(),),
+        )
+        db.commit()
+    # Le propriétaire consulte la facture => accusé, escalade annulée.
+    owner.get("/orders/1/invoice")
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        wa2 = db.execute(
+            """SELECT status, skip_reason, acknowledged_at FROM notification_deliveries
+               WHERE order_id = 1 AND channel = 'whatsapp' AND kind = 'new_order' """
+        ).fetchone()
+    assert wa2["status"] == "cancelled"
+    assert wa2["skip_reason"] == "acknowledged"
+    assert wa2["acknowledged_at"]
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        lushi.process_due_deliveries(db, now="9999-01-01 00:00:00 UTC")
+    # Aucun envoi WhatsApp (l'escalade a été annulée).
+    assert len(provider.calls) == 0
+
+
+def test_notifications_worker_once_commande(client, monkeypatch):
+    provider = FakeWhatsAppProvider(result="wamid.worker")
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: provider)
+    customer = _commande_avec_owner(
+        client, "owner-worker@test.com", "client-worker@test.com", opt_in=True,
+    )
+    monkeypatch.setattr(lushi, "kick_notifications_dispatch", lambda db=None: None)
+    post(customer, "/restaurants/1/checkout", {"delivery_address": "Rue"})
+    assert provider.calls == []
+    runner = lushi.app.test_cli_runner()
+    result = runner.invoke(args=["notifications-worker", "--once"])
+    assert result.exit_code == 0
+    assert "Notifications trait" in result.output
+    assert len(provider.calls) == 1

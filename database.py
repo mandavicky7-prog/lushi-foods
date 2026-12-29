@@ -16,7 +16,7 @@ import sqlite3
 from datetime import date, datetime
 
 # Version du schema PostgreSQL (a incrementer si le schema change).
-PG_SCHEMA_VERSION = "4"
+PG_SCHEMA_VERSION = "5"
 
 # Cle d'arbitrage pour l'initialisation concurrente du schema.
 PG_LOCK_KEY = 823542001
@@ -35,6 +35,8 @@ _TABLES_WITH_ID = {
     "menu_item_sizes",
     "menu_item_extras",
     "notifications",
+    "notification_deliveries",
+    "push_subscriptions",
     "login_attempts",
     "media_files",
 }

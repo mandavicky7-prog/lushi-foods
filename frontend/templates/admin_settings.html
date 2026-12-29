@@ -43,6 +43,11 @@
             <label class="admin-field">Préavis avant échéance (jours)
                 <input type="number" name="reminder_days" min="0" max="90" value="{{ settings.reminder_days }}" required>
             </label>
+            <label class="admin-field">Délai d'escalade WhatsApp (minutes)
+                <input type="number" name="escalation_delay_minutes" min="0" max="1440"
+                       value="{{ settings.escalation_delay_minutes }}" required>
+                <span class="admin-small admin-muted">Après un Web Push sans « Vu », le WhatsApp est envoyé après ce délai (0 = immédiat).</span>
+            </label>
         </div>
     </section>
 

@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import unicodedata
 import uuid
@@ -541,9 +542,19 @@ def public_base_url():
 def public_url(endpoint, **values):
     """URL absolue publique (PUBLIC_BASE_URL si definie, sinon hote de la requete)."""
     base = public_base_url()
+    try:
+        path = url_for(endpoint, **values)
+    except RuntimeError:
+        path = "/" + str(endpoint).strip("/")
     if base:
-        return base + url_for(endpoint, **values)
-    return url_for(endpoint, _external=True, **values)
+        return base + path
+    if has_request_context():
+        try:
+            return url_for(endpoint, _external=True, **values)
+        except RuntimeError:
+            return path
+    # Hors requete (worker/thread) sans PUBLIC_BASE_URL : chemin relatif.
+    return path
 
 
 def public_path_url(path):
@@ -658,6 +669,7 @@ CREATE TABLE IF NOT EXISTS admin_settings (
     airtel_money_number        TEXT NOT NULL DEFAULT '',
     payment_expiry_minutes     INTEGER NOT NULL DEFAULT 30,
     payment_max_attempts_per_hour INTEGER NOT NULL DEFAULT 5,
+    escalation_delay_minutes   INTEGER NOT NULL DEFAULT 3,
     updated_at                 TEXT
 );
 
@@ -823,6 +835,57 @@ CREATE TABLE IF NOT EXISTS notifications (
     created_at      TEXT NOT NULL
 );
 
+-- File d'envoi fiable (Web Push + WhatsApp) : idempotente et sans donnee
+-- personnelle copiee (seules des references commande/abonnement sont gardees).
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind                TEXT NOT NULL
+                        CHECK (kind IN ('new_order', 'delivery_link', 'subscription_reminder')),
+    channel             TEXT NOT NULL CHECK (channel IN ('push', 'whatsapp')),
+    order_id            INTEGER REFERENCES orders(id) ON DELETE CASCADE,
+    subscription_id     INTEGER,
+    status              TEXT NOT NULL DEFAULT 'scheduled'
+                        CHECK (status IN ('scheduled', 'sending', 'sent', 'delivered',
+                                          'failed', 'skipped', 'cancelled')),
+    skip_reason         TEXT,
+    scheduled_at        TEXT NOT NULL,
+    attempts            INTEGER NOT NULL DEFAULT 0,
+    sent_at             TEXT,
+    delivered_at        TEXT,
+    read_at             TEXT,
+    acknowledged_at     TEXT,
+    provider_message_id TEXT,
+    error_code          TEXT,
+    error_message       TEXT,
+    dedupe_key          TEXT NOT NULL UNIQUE,
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_order_channel_kind
+    ON notification_deliveries(order_id, channel, kind)
+    WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_deliveries_due
+    ON notification_deliveries(status, scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_deliveries_owner
+    ON notification_deliveries(owner_id, created_at);
+
+-- Abonnements Web Push des proprietaires (max 5 appareils actifs par compte).
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    endpoint        TEXT NOT NULL UNIQUE,
+    p256dh          TEXT NOT NULL,
+    auth            TEXT NOT NULL,
+    label           TEXT,
+    created_at      TEXT NOT NULL,
+    last_success_at TEXT,
+    failure_count   INTEGER NOT NULL DEFAULT 0,
+    active          INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user
+    ON push_subscriptions(user_id, active);
+
 CREATE TABLE IF NOT EXISTS login_attempts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     ip           TEXT,
@@ -835,8 +898,21 @@ CREATE INDEX IF NOT EXISTS idx_login_attempts_email ON login_attempts(email, att
 
 
 # --- Utilitaires ------------------------------------------------------------
+def now_utc():
+    """Horloge injectable (les tests peuvent la remplacer)."""
+    return datetime.now(timezone.utc)
+
+
+def _format_utc(moment):
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
 def now_iso():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return _format_utc(now_utc())
+
+
+def now_iso_after(minutes):
+    return _format_utc(now_utc() + timedelta(minutes=float(minutes or 0)))
 
 
 # Replis si la base de fuseaux (tzdata) n'est pas disponible sous Windows.
@@ -1086,8 +1162,9 @@ def get_admin_settings(db=None, ensure=True):
                    (id, period_months, default_grace_days, reminder_days,
                     payment_instructions, subscription_reminders_enabled,
                     airtel_money_number, payment_expiry_minutes,
-                    payment_max_attempts_per_hour, updated_at)
-               VALUES (1, 1, 3, 7, '', 0, '', 30, 5, ?)""",
+                    payment_max_attempts_per_hour, escalation_delay_minutes,
+                    updated_at)
+               VALUES (1, 1, 3, 7, '', 0, '', 30, 5, 3, ?)""",
             (now_iso(),),
         )
         db.commit()
@@ -1103,6 +1180,7 @@ def get_admin_settings(db=None, ensure=True):
             "airtel_money_number": "",
             "payment_expiry_minutes": 30,
             "payment_max_attempts_per_hour": 5,
+            "escalation_delay_minutes": 3,
             "updated_at": None,
         }
     data = dict(row)
@@ -1110,6 +1188,7 @@ def get_admin_settings(db=None, ensure=True):
     data.setdefault("airtel_money_number", "")
     data.setdefault("payment_expiry_minutes", 30)
     data.setdefault("payment_max_attempts_per_hour", 5)
+    data.setdefault("escalation_delay_minutes", 3)
     return data
 
 
@@ -1123,6 +1202,7 @@ def update_admin_settings(db, values):
         "subscription_reminders_enabled": (0, 1),
         "payment_expiry_minutes": (1, 1440),
         "payment_max_attempts_per_hour": (1, 100),
+        "escalation_delay_minutes": (0, 1440),
     }
     updates = {}
     for key, (low, high) in allowed_int.items():
@@ -3236,6 +3316,11 @@ def _migrate_postgres_schema(db):
             "ALTER TABLE admin_settings ADD COLUMN subscription_reminders_enabled "
             "INTEGER NOT NULL DEFAULT 0"
         )
+    if "escalation_delay_minutes" not in admin_columns:
+        db.execute(
+            "ALTER TABLE admin_settings ADD COLUMN escalation_delay_minutes "
+            "INTEGER NOT NULL DEFAULT 3"
+        )
 
 
 def _init_postgres_db():
@@ -3460,9 +3545,26 @@ def init_db():
         ("airtel_money_number", "TEXT NOT NULL DEFAULT ''"),
         ("payment_expiry_minutes", "INTEGER NOT NULL DEFAULT 30"),
         ("payment_max_attempts_per_hour", "INTEGER NOT NULL DEFAULT 5"),
+        ("escalation_delay_minutes", "INTEGER NOT NULL DEFAULT 3"),
     ):
         if col_name not in admin_columns:
             db.execute(f"ALTER TABLE admin_settings ADD COLUMN {col_name} {col_ddl}")
+    # Index de la file d'envoi (idempotents, compatibles SQLite/PostgreSQL).
+    for ddl in (
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_order_channel_kind "
+        "ON notification_deliveries(order_id, channel, kind) "
+        "WHERE order_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_deliveries_due "
+        "ON notification_deliveries(status, scheduled_at)",
+        "CREATE INDEX IF NOT EXISTS idx_deliveries_owner "
+        "ON notification_deliveries(owner_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user "
+        "ON push_subscriptions(user_id, active)",
+    ):
+        try:
+            db.execute(ddl)
+        except sqlite3.Error:
+            pass
 
     plan_columns = columns("plans")
     if "max_restaurants" not in plan_columns:
@@ -4618,12 +4720,12 @@ def send_whatsapp_template(provider, to, template_name, params):
 
 
 def notify_owner(db, order, restaurant, items):
-    """Enregistre la notification de facture et envoie le modele de commande.
+    """Enregistre la notification de facture (journal interne).
 
-    - L'envoi WhatsApp n'a lieu que si le proprietaire a donne son consentement
-      et qu'un fournisseur est configure (sinon statut `pending` / `skipped`).
-    - Le message stocke dans `notifications` reste la facture interne ; le
-      modele WhatsApp ne contient aucune donnee personnelle du client.
+    L'envoi effectif (Web Push puis WhatsApp) est planifie dans la file
+    `notification_deliveries` apres validation de la commande. Le message
+    stocke dans `notifications` reste la facture interne ; le modele WhatsApp
+    ne contient aucune donnee personnelle du client.
     """
     message = build_invoice_text(restaurant, order, items)
     # Le PDF est joignable via le jeton de FACTURE (distinct du suivi livreur) :
@@ -4637,7 +4739,6 @@ def notify_owner(db, order, restaurant, items):
     recipient = owner_whatsapp_number(owner, restaurant)
     channel = "whatsapp"
     status = "pending"
-    provider_message_id = None
     error_code = None
     error_message = None
     if owner is None or not owner["whatsapp_opt_in"]:
@@ -4647,25 +4748,6 @@ def notify_owner(db, order, restaurant, items):
         error_code = "missing_number"
         error_message = "Numéro WhatsApp manquant."
         app.logger.warning("[notify_owner] Notification non envoyée : numéro manquant.")
-    else:
-        provider = get_message_provider()
-        if not provider.is_configured:
-            status = "pending"
-        else:
-            link = public_url("invoice", order_id=order["id"])
-            params = new_order_template_params(restaurant, order, link)
-            provider_message_id, error_code, error_message = send_whatsapp_template(
-                provider, recipient, WHATSAPP_TEMPLATE_NEW_ORDER, params
-            )
-            if error_message:
-                status = "failed"
-                app.logger.warning(
-                    "[notify_owner] Notification non envoyée%s : %s",
-                    f" (code {error_code})" if error_code else "",
-                    error_message,
-                )
-            else:
-                status = "sent"
 
     db.execute(
         """INSERT INTO notifications
@@ -4678,12 +4760,482 @@ def notify_owner(db, order, restaurant, items):
             channel,
             message,
             status,
-            provider_message_id,
+            None,
             error_code,
             error_message,
             now_iso(),
         ),
     )
+
+
+# --- File d'envoi fiable (notification_deliveries) --------------------------
+def _delivery_dedupe_key(kind, channel, order_id=None, subscription_id=None,
+                         period_end=None):
+    """Cle d'idempotence : (reference, canal, type)."""
+    if order_id is not None:
+        return f"{kind}:order:{order_id}:{channel}"
+    if kind == "subscription_reminder":
+        return (
+            f"subscription_reminder:sub:{subscription_id or 0}:"
+            f"{period_end or ''}:{channel}"
+        )
+    return f"{kind}:sub:{subscription_id or 0}:{channel}"
+
+
+def find_delivery(db, *, kind, channel, order_id=None, subscription_id=None,
+                  period_end=None):
+    key = _delivery_dedupe_key(
+        kind, channel, order_id=order_id, subscription_id=subscription_id,
+        period_end=period_end,
+    )
+    return db.execute(
+        "SELECT * FROM notification_deliveries WHERE dedupe_key = ?", (key,)
+    ).fetchone()
+
+
+def create_delivery(db, *, owner_id, kind, channel, order_id=None,
+                    subscription_id=None, period_end=None, status="scheduled",
+                    skip_reason=None, scheduled_at=None, error_code=None,
+                    error_message=None, reset=False):
+    """Insere une livraison si la cle d'idempotence n'existe pas deja."""
+    key = _delivery_dedupe_key(
+        kind, channel, order_id=order_id, subscription_id=subscription_id,
+        period_end=period_end,
+    )
+    now = now_iso()
+    db.execute(
+        """INSERT OR IGNORE INTO notification_deliveries
+               (owner_id, kind, channel, order_id, subscription_id, status,
+                skip_reason, scheduled_at, attempts, error_code, error_message,
+                dedupe_key, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)""",
+        (
+            owner_id, kind, channel, order_id, subscription_id, status,
+            skip_reason, scheduled_at or now, error_code, error_message,
+            key, now, now,
+        ),
+    )
+    row = db.execute(
+        "SELECT * FROM notification_deliveries WHERE dedupe_key = ?", (key,)
+    ).fetchone()
+    if reset and row is not None:
+        db.execute(
+            """UPDATE notification_deliveries
+               SET status = ?, skip_reason = ?, scheduled_at = ?,
+                   sent_at = NULL, delivered_at = NULL, read_at = NULL,
+                   acknowledged_at = NULL, provider_message_id = NULL,
+                   error_code = ?, error_message = ?, updated_at = ?
+               WHERE id = ?""",
+            (
+                status, skip_reason, scheduled_at or now, error_code,
+                error_message, now, row["id"],
+            ),
+        )
+        row = db.execute(
+            "SELECT * FROM notification_deliveries WHERE id = ?", (row["id"],)
+        ).fetchone()
+    return row
+
+
+def active_push_subscriptions(db, owner_id):
+    """Appareils push actifs d'un proprietaire (plus recents d'abord)."""
+    return db.execute(
+        """SELECT * FROM push_subscriptions
+           WHERE user_id = ? AND active = 1
+           ORDER BY created_at DESC, id DESC""",
+        (owner_id,),
+    ).fetchall()
+
+
+def has_active_push_device(db, owner_id):
+    return bool(active_push_subscriptions(db, owner_id))
+
+
+def schedule_order_notifications(db, order, restaurant):
+    """Planifie les livraisons d'une nouvelle commande (idempotent).
+
+    - Web Push immediat si le proprietaire a au moins un appareil actif.
+    - Sinon WhatsApp immediat si consentement et fournisseur configure.
+    - Si push actif + consentement : WhatsApp programme a maintenant +
+      `escalation_delay_minutes` (annule si la commande est vue avant).
+    - Sans consentement : aucun WhatsApp (`skipped` / `no_consent`).
+    """
+    owner = restaurant_owner_user(db, restaurant)
+    if owner is None:
+        return []
+    owner_id = owner["id"]
+    order_id = order["id"]
+    now = now_iso()
+    settings = get_admin_settings(db)
+    try:
+        delay = int(settings.get("escalation_delay_minutes", 3) or 0)
+    except (TypeError, ValueError):
+        delay = 3
+    push_active = has_active_push_device(db, owner_id)
+    rows = []
+
+    rows.append(create_delivery(
+        db, owner_id=owner_id, kind="new_order", channel="push",
+        order_id=order_id,
+        status="scheduled" if push_active else "skipped",
+        skip_reason=None if push_active else "no_push_device",
+        scheduled_at=now,
+    ))
+
+    recipient = owner_whatsapp_number(owner, restaurant)
+    provider_configured = False
+    try:
+        provider_configured = bool(get_message_provider().is_configured)
+    except Exception:
+        provider_configured = False
+    if not owner["whatsapp_opt_in"]:
+        rows.append(create_delivery(
+            db, owner_id=owner_id, kind="new_order", channel="whatsapp",
+            order_id=order_id, status="skipped", skip_reason="no_consent",
+            scheduled_at=now,
+        ))
+    elif not recipient:
+        rows.append(create_delivery(
+            db, owner_id=owner_id, kind="new_order", channel="whatsapp",
+            order_id=order_id, status="failed", error_code="missing_number",
+            error_message="Numéro WhatsApp manquant.", scheduled_at=now,
+        ))
+    elif not provider_configured:
+        rows.append(create_delivery(
+            db, owner_id=owner_id, kind="new_order", channel="whatsapp",
+            order_id=order_id, status="skipped",
+            skip_reason="provider_not_configured", scheduled_at=now,
+        ))
+    else:
+        scheduled_at = now_iso_after(delay) if push_active else now
+        rows.append(create_delivery(
+            db, owner_id=owner_id, kind="new_order", channel="whatsapp",
+            order_id=order_id, status="scheduled", scheduled_at=scheduled_at,
+        ))
+    return rows
+
+
+def _deliver_whatsapp_delivery(db, row):
+    """Envoie une livraison WhatsApp depuis la file (sans lever d'exception)."""
+    provider = get_message_provider()
+    if not provider.is_configured:
+        return {
+            "status": "failed",
+            "error_code": "not_configured",
+            "error_message": "WhatsApp Cloud API n'est pas configuré.",
+        }
+    kind = row["kind"]
+    template = WHATSAPP_TEMPLATE_NEW_ORDER
+    params = []
+    to = ""
+    if kind == "new_order":
+        order = db.execute(
+            "SELECT * FROM orders WHERE id = ?", (row["order_id"],)
+        ).fetchone()
+        if order is None:
+            return {
+                "status": "failed", "error_code": "order_missing",
+                "error_message": "Commande introuvable.",
+            }
+        restaurant = db.execute(
+            "SELECT * FROM restaurants WHERE id = ?", (order["restaurant_id"],)
+        ).fetchone()
+        owner = db.execute(
+            "SELECT * FROM users WHERE id = ?", (row["owner_id"],)
+        ).fetchone()
+        if restaurant is None or owner is None:
+            return {
+                "status": "failed", "error_code": "owner_missing",
+                "error_message": "Propriétaire ou restaurant introuvable.",
+            }
+        to = owner_whatsapp_number(owner, restaurant)
+        template = WHATSAPP_TEMPLATE_NEW_ORDER
+        params = new_order_template_params(
+            restaurant, order, public_url("invoice", order_id=order["id"])
+        )
+    elif kind == "delivery_link":
+        order = db.execute(
+            "SELECT * FROM orders WHERE id = ?", (row["order_id"],)
+        ).fetchone()
+        if order is None or not order["delivery_token"]:
+            return {
+                "status": "failed", "error_code": "missing_link",
+                "error_message": "Lien de suivi introuvable.",
+            }
+        to = order["courier_phone"] or ""
+        template = WHATSAPP_TEMPLATE_DELIVERY_LINK
+        params = whatsapp_template_params(
+            "delivery_link",
+            order=invoice_number(order),
+            link=public_track_url(order["delivery_token"]),
+        )
+    elif kind == "subscription_reminder":
+        owner = db.execute(
+            "SELECT * FROM users WHERE id = ?", (row["owner_id"],)
+        ).fetchone()
+        if owner is None:
+            return {
+                "status": "failed", "error_code": "owner_missing",
+                "error_message": "Propriétaire introuvable.",
+            }
+        resto = db.execute(
+            "SELECT name, owner_phone FROM restaurants "
+            "WHERE owner_id = ? ORDER BY id LIMIT 1",
+            (row["owner_id"],),
+        ).fetchone()
+        sub = db.execute(
+            "SELECT * FROM subscriptions WHERE id = ?", (row["subscription_id"],)
+        ).fetchone()
+        to = (owner["phone"] or (resto["owner_phone"] if resto else "") or "")
+        plan_name = "Standard"
+        due_date = "—"
+        if sub is not None:
+            due_date = sub["current_period_end"] or "—"
+            plan = db.execute(
+                "SELECT name FROM plans WHERE code = ?", (sub["plan_code"],)
+            ).fetchone()
+            if plan is not None:
+                plan_name = plan["name"]
+        template = WHATSAPP_TEMPLATE_SUBSCRIPTION_REMINDER
+        params = whatsapp_template_params(
+            "subscription_reminder",
+            restaurant=(resto["name"] if resto else (owner["name"] or "Lushi Foods")),
+            due_date=due_date,
+            plan=plan_name,
+        )
+    else:
+        return {
+            "status": "failed", "error_code": "unknown_kind",
+            "error_message": "Type de notification inconnu.",
+        }
+    if not to:
+        return {
+            "status": "failed", "error_code": "missing_number",
+            "error_message": "Numéro WhatsApp manquant.",
+        }
+    message_id, error_code, error_message = send_whatsapp_template(
+        provider, to, template, params
+    )
+    if error_message:
+        return {
+            "status": "failed",
+            "error_code": error_code,
+            "error_message": error_message,
+        }
+    return {
+        "status": "sent",
+        "provider_message_id": message_id,
+    }
+
+
+def _deliver_push_delivery(db, row):
+    """Envoi Web Push (branche a l'etape E : aucun appareil actif en attendant)."""
+    return {"status": "skipped", "skip_reason": "no_push_device"}
+
+
+def _deliver_claimed(db, row):
+    if row["channel"] == "whatsapp":
+        return _deliver_whatsapp_delivery(db, row)
+    if row["channel"] == "push":
+        return _deliver_push_delivery(db, row)
+    return {
+        "status": "failed", "error_code": "unknown_channel",
+        "error_message": "Canal de notification inconnu.",
+    }
+
+
+def _finish_delivery(db, row, outcome):
+    now = now_iso()
+    status = outcome.get("status") or "failed"
+    sent_at = now if status == "sent" else None
+    provider_message_id = outcome.get("provider_message_id")
+    db.execute(
+        """UPDATE notification_deliveries
+           SET status = ?, skip_reason = COALESCE(?, skip_reason),
+               sent_at = COALESCE(?, sent_at),
+               provider_message_id = COALESCE(?, provider_message_id),
+               error_code = ?, error_message = ?, updated_at = ?
+           WHERE id = ?""",
+        (
+            status, outcome.get("skip_reason"), sent_at, provider_message_id,
+            outcome.get("error_code"), outcome.get("error_message"), now,
+            row["id"],
+        ),
+    )
+    # Reflet dans l'ancienne table `notifications` (nouvelle commande WhatsApp).
+    if (
+        row["kind"] == "new_order"
+        and row["channel"] == "whatsapp"
+        and row["order_id"]
+    ):
+        if status == "sent":
+            db.execute(
+                """UPDATE notifications
+                   SET status = 'sent', provider_message_id = ?,
+                       error_code = NULL, error_message = NULL
+                   WHERE order_id = ? AND channel = 'whatsapp'""",
+                (provider_message_id, row["order_id"]),
+            )
+        elif status == "failed":
+            db.execute(
+                """UPDATE notifications
+                   SET status = 'failed', error_code = ?, error_message = ?
+                   WHERE order_id = ? AND channel = 'whatsapp'""",
+                (
+                    outcome.get("error_code"), outcome.get("error_message"),
+                    row["order_id"],
+                ),
+            )
+    db.commit()
+
+
+def _claim_due_deliveries(db, limit=20, now=None):
+    """Reserve atomiquement les livraisons dues (statut `sending`)."""
+    now = now or now_iso()
+    if database.is_postgres():
+        rows = db.execute(
+            """SELECT * FROM notification_deliveries
+               WHERE status = 'scheduled' AND scheduled_at <= ?
+               ORDER BY scheduled_at ASC, id ASC
+               LIMIT ? FOR UPDATE SKIP LOCKED""",
+            (now, limit),
+        ).fetchall()
+        ids = []
+        for row in rows:
+            cur = db.execute(
+                """UPDATE notification_deliveries
+                   SET status = 'sending', attempts = attempts + 1, updated_at = ?
+                   WHERE id = ? AND status = 'scheduled'""",
+                (now, row["id"]),
+            )
+            if cur.rowcount:
+                ids.append(row["id"])
+        db.commit()
+        return [
+            db.execute(
+                "SELECT * FROM notification_deliveries WHERE id = ?", (i,)
+            ).fetchone()
+            for i in ids
+        ]
+    # SQLite : verrou d'ecriture simple le temps de reserver le lot.
+    db.commit()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        rows = db.execute(
+            """SELECT * FROM notification_deliveries
+               WHERE status = 'scheduled' AND scheduled_at <= ?
+               ORDER BY scheduled_at ASC, id ASC LIMIT ?""",
+            (now, limit),
+        ).fetchall()
+        ids = []
+        for row in rows:
+            cur = db.execute(
+                """UPDATE notification_deliveries
+                   SET status = 'sending', attempts = attempts + 1, updated_at = ?
+                   WHERE id = ? AND status = 'scheduled'""",
+                (now, row["id"]),
+            )
+            if cur.rowcount:
+                ids.append(row["id"])
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return [
+        db.execute(
+            "SELECT * FROM notification_deliveries WHERE id = ?", (i,)
+        ).fetchone()
+        for i in ids
+    ]
+
+
+def process_due_deliveries(db, limit=20, now=None):
+    """Traite les livraisons dues ; retourne le nombre de lignes traitees."""
+    claimed = _claim_due_deliveries(db, limit=limit, now=now)
+    done = 0
+    for row in claimed:
+        try:
+            outcome = _deliver_claimed(db, row)
+        except Exception as exc:  # ne jamais bloquer la file
+            app.logger.warning(
+                "Notification #%s : echec inattendu (%s)", row["id"], exc
+            )
+            outcome = {
+                "status": "failed", "error_code": "unexpected_error",
+                "error_message": "Échec d'envoi de la notification.",
+            }
+        _finish_delivery(db, row, outcome)
+        done += 1
+    return done
+
+
+def _dispatch_notifications_in_new_context():
+    with app.app_context():
+        try:
+            process_due_deliveries(get_db())
+        except Exception as exc:  # pragma: no cover - journalisation seulement
+            app.logger.warning("Envoi notifications (thread) ignore : %s", exc)
+
+
+def kick_notifications_dispatch(db=None):
+    """Lance le traitement des envois dus sans bloquer la requete.
+
+    En mode test (ou NOTIFICATIONS_INLINE=1), le traitement est synchrone pour
+    des assertions deterministes ; en production un thread court est utilise
+    et le worker `flask notifications-worker` traite le reste.
+    """
+    if app.config.get("TESTING") or _env_flag("NOTIFICATIONS_INLINE"):
+        process_due_deliveries(db if db is not None else get_db())
+        return
+    thread = threading.Thread(
+        target=_dispatch_notifications_in_new_context,
+        name="notifications-dispatch",
+        daemon=True,
+    )
+    thread.start()
+
+
+def acknowledge_order(db, order_id, owner_id=None):
+    """Marque une commande comme vue et arrete l'escalade WhatsApp en attente."""
+    row = db.execute(
+        """SELECT o.id, r.owner_id FROM orders o
+           JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?""",
+        (order_id,),
+    ).fetchone()
+    if row is None:
+        return False
+    if owner_id is not None and row["owner_id"] != owner_id:
+        return False
+    now = now_iso()
+    db.execute(
+        """UPDATE notification_deliveries
+           SET status = 'cancelled', skip_reason = 'acknowledged',
+               acknowledged_at = ?, updated_at = ?
+           WHERE order_id = ? AND status = 'scheduled'""",
+        (now, now, order_id),
+    )
+    db.execute(
+        """UPDATE notification_deliveries
+           SET acknowledged_at = COALESCE(acknowledged_at, ?), updated_at = ?
+           WHERE order_id = ? AND acknowledged_at IS NULL""",
+        (now, now, order_id),
+    )
+    db.execute(
+        "UPDATE notifications SET read_at = COALESCE(read_at, ?) WHERE order_id = ?",
+        (now, order_id),
+    )
+    db.execute(
+        """UPDATE notifications SET status = 'cancelled'
+           WHERE order_id = ? AND channel = 'whatsapp' AND status = 'pending'
+             AND EXISTS (
+                 SELECT 1 FROM notification_deliveries d
+                 WHERE d.order_id = ? AND d.channel = 'whatsapp'
+                   AND d.kind = 'new_order' AND d.status = 'cancelled'
+             )""",
+        (order_id, order_id),
+    )
+    db.commit()
+    return True
 
 
 # --- Abonnement : Airtel Money (manuel ou API USSD push) --------------------
@@ -6394,6 +6946,34 @@ def whatsapp_test_cli(phone, template_name, language, params):
         click.echo(f"Modele '{template_name}' accepte (aucun identifiant retourne).")
 
 
+@app.cli.command("notifications-worker")
+@click.option("--once", is_flag=True, help="Traite les envois dus puis quitte.")
+@click.option("--loop", is_flag=True, help="Boucle en continu (Ctrl+C pour arrêter).")
+@click.option("--interval", default=10, show_default=True, type=int,
+              help="Secondes entre deux passages en mode --loop.")
+def notifications_worker_cli(once, loop, interval):
+    """Traite la file notification_deliveries (Web Push / WhatsApp).
+
+    Sur Vercel (serverless) ce worker ne peut pas tourner en continu :
+    utilisez un service d'arrière-plan ou une tâche planifiée.
+    """
+    if not once and not loop:
+        once = True
+    if once and not loop:
+        n = process_due_deliveries(get_db())
+        click.echo(f"Notifications traitées : {n}")
+        return
+    click.echo("Worker notifications démarré (Ctrl+C pour arrêter).")
+    while True:
+        try:
+            n = process_due_deliveries(get_db())
+            if n:
+                click.echo(f"Notifications traitées : {n}")
+        except Exception as exc:  # pragma: no cover - robustesse worker
+            app.logger.warning("Worker notifications : %s", exc)
+        time.sleep(max(1, int(interval or 10)))
+
+
 @app.cli.command("send-subscription-reminders")
 def send_subscription_reminders_cli():
     """Envoie les rappels d'abonnement par WhatsApp (modele Utility) si actives."""
@@ -6579,17 +7159,37 @@ def update_whatsapp_consent():
 @app.route("/notifications/read", methods=["POST"])
 @role_required(ROLE_OWNER)
 def mark_notifications_read():
-    """Marque comme lues les notifications de facture du proprietaire."""
+    """Marque comme lues les notifications du proprietaire (et stoppe l'escalade)."""
     db = get_db()
-    db.execute(
-        """UPDATE notifications SET read_at = ?
-           WHERE read_at IS NULL AND order_id IN (
-               SELECT o.id FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
-               WHERE r.owner_id = ?)""",
-        (now_iso(), current_user()["id"]),
-    )
-    db.commit()
-    flash("Notifications marquees comme lues.", "success")
+    owner_id = current_user()["id"]
+    order_id = request.form.get("order_id", type=int)
+    if order_id:
+        acknowledge_order(db, order_id, owner_id=owner_id)
+        flash("Commande marquée comme vue.", "success")
+    else:
+        now = now_iso()
+        db.execute(
+            """UPDATE notifications SET read_at = ?
+               WHERE read_at IS NULL AND order_id IN (
+                   SELECT o.id FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+                   WHERE r.owner_id = ?)""",
+            (now, owner_id),
+        )
+        db.execute(
+            """UPDATE notification_deliveries
+               SET status = 'cancelled', skip_reason = 'acknowledged',
+                   acknowledged_at = COALESCE(acknowledged_at, ?), updated_at = ?
+               WHERE owner_id = ? AND status = 'scheduled'""",
+            (now, now, owner_id),
+        )
+        db.execute(
+            """UPDATE notification_deliveries
+               SET acknowledged_at = COALESCE(acknowledged_at, ?), updated_at = ?
+               WHERE owner_id = ? AND acknowledged_at IS NULL""",
+            (now, now, owner_id),
+        )
+        db.commit()
+        flash("Notifications marquées comme lues.", "success")
     return redirect(url_for("owner_dashboard"))
 
 
@@ -7400,7 +8000,15 @@ def _store_order(
     ).fetchall()
 
     notify_owner(db, order, resto, saved_items)
+    try:
+        schedule_order_notifications(db, order, resto)
+    except Exception as exc:
+        app.logger.warning("Planification notification ignorée : %s", exc)
     db.commit()
+    try:
+        kick_notifications_dispatch(db)
+    except Exception as exc:
+        app.logger.warning("Déclenchement notifications ignoré : %s", exc)
     return order_id
 
 
@@ -7735,6 +8343,9 @@ def invoice(order_id):
     details, redir = _invoice_or_redirect(order_id)
     if redir is not None:
         return redir
+    user = current_user()
+    if user and user["role"] == ROLE_OWNER and details["restaurant"]["owner_id"] == user["id"]:
+        acknowledge_order(get_db(), order_id, owner_id=user["id"])
     return render_template(
         "invoice.html",
         **details,
@@ -7942,16 +8553,26 @@ def send_delivery_link(order_id):
 
     db = get_db()
     db.execute("UPDATE orders SET courier_phone = ? WHERE id = ?", (phone, order_id))
+    owner_id = details["restaurant"]["owner_id"]
+    row = create_delivery(
+        db,
+        owner_id=owner_id,
+        kind="delivery_link",
+        channel="whatsapp",
+        order_id=order_id,
+        status="scheduled",
+        scheduled_at=now_iso(),
+        reset=True,
+    )
     db.commit()
+    process_due_deliveries(db, limit=5, now=now_iso())
 
-    numero = invoice_number(details["order"])
-    params = whatsapp_template_params(
-        "delivery_link", order=numero, link=public_track_url(token)
-    )
-    message_id, code, error_text = send_whatsapp_template(
-        provider, phone, WHATSAPP_TEMPLATE_DELIVERY_LINK, params
-    )
-    if error_text:
+    row = find_delivery(db, kind="delivery_link", channel="whatsapp", order_id=order_id)
+    if row is None or row["status"] == "failed":
+        code = row["error_code"] if row is not None else None
+        error_text = (
+            row["error_message"] if row is not None else "Échec d'envoi de la notification."
+        )
         suffix = f" (code {code})" if code else ""
         app.logger.warning(
             "[send_delivery_link] Notification non envoyée%s : %s", suffix, error_text
@@ -7962,6 +8583,7 @@ def send_delivery_link(order_id):
             "error",
         )
         return redirect(url_for("delivery_share", order_id=order_id))
+    message_id = row["provider_message_id"] if row is not None else None
     flash(
         f"Lien de suivi envoyé au livreur par WhatsApp"
         + (f" ({message_id})." if message_id else "."),
