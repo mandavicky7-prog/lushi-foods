@@ -53,6 +53,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 import database
+import messaging
 import storage
 
 try:
@@ -471,6 +472,60 @@ PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
 WHATSAPP_API_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v21.0")
+
+# --- Fournisseur de messages WhatsApp (remplace Twilio) ---------------------
+# Un seul numero d'envoi pour toute la plateforme. Aucun secret dans le code.
+WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
+WHATSAPP_BUSINESS_ACCOUNT_ID = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_API_VERSION = os.environ.get(
+    "WHATSAPP_API_VERSION", messaging.DEFAULT_API_VERSION
+) or messaging.DEFAULT_API_VERSION
+WHATSAPP_TEMPLATE_LANG = os.environ.get(
+    "WHATSAPP_TEMPLATE_LANG", messaging.DEFAULT_TEMPLATE_LANG
+) or messaging.DEFAULT_TEMPLATE_LANG
+WHATSAPP_TEMPLATE_NEW_ORDER = os.environ.get(
+    "WHATSAPP_TEMPLATE_NEW_ORDER", "nouvelle_commande"
+) or "nouvelle_commande"
+WHATSAPP_TEMPLATE_DELIVERY_LINK = os.environ.get(
+    "WHATSAPP_TEMPLATE_DELIVERY_LINK", "lien_livreur"
+) or "lien_livreur"
+WHATSAPP_TEMPLATE_SUBSCRIPTION_REMINDER = os.environ.get(
+    "WHATSAPP_TEMPLATE_SUBSCRIPTION_REMINDER", "rappel_abonnement"
+) or "rappel_abonnement"
+WHATSAPP_TEMPLATE_TEST = os.environ.get(
+    "WHATSAPP_TEMPLATE_TEST", "test_whatsapp"
+) or "test_whatsapp"
+WHATSAPP_VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "")
+WHATSAPP_APP_SECRET = os.environ.get("WHATSAPP_APP_SECRET", "")
+
+
+def whatsapp_configured():
+    """Vrai si le fournisseur WhatsApp Cloud API est configure."""
+    return bool(WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID)
+
+
+def get_message_provider():
+    """Retourne le fournisseur de messages actif (ou NullProvider)."""
+    if whatsapp_configured():
+        return messaging.WhatsAppCloudProvider(
+            WHATSAPP_ACCESS_TOKEN,
+            WHATSAPP_PHONE_NUMBER_ID,
+            WHATSAPP_API_VERSION,
+            business_account_id=WHATSAPP_BUSINESS_ACCOUNT_ID,
+        )
+    return messaging.NullProvider()
+
+
+def whatsapp_template_params(kind, **values):
+    """Construit les parametres positionnels nettoyes d'un modele."""
+    orders = {
+        "new_order": ("restaurant", "order", "total", "link"),
+        "delivery_link": ("order", "link"),
+        "subscription_reminder": ("restaurant", "due_date", "plan"),
+    }
+    keys = orders.get(kind, ())
+    return [messaging.clean_template_param(values.get(key, "")) for key in keys]
 
 # --- Contact Lushi Foods ----------------------------------------------------
 # Coordonnees de contact informatives (l'abonnement se paie par Airtel Money).
@@ -6195,6 +6250,38 @@ def create_admin_cli(email, password):
     )
     db.commit()
     click.echo(f"Compte administrateur cree : {email}")
+
+
+@app.cli.command("whatsapp-test")
+@click.argument("phone")
+@click.option("--template", "template_name", default=None,
+              help="Nom du modele approuve (defaut : WHATSAPP_TEMPLATE_TEST).")
+@click.option("--lang", "language", default=None,
+              help="Langue du modele (defaut : WHATSAPP_TEMPLATE_LANG).")
+@click.option("--param", "params", multiple=True,
+              help="Parametre du corps du modele (repetable).")
+def whatsapp_test_cli(phone, template_name, language, params):
+    """Envoie un modele WhatsApp de test et affiche le resultat (sans jeton)."""
+    provider = get_message_provider()
+    if not provider.is_configured:
+        raise click.ClickException(
+            "WhatsApp Cloud API n'est pas configure "
+            "(WHATSAPP_ACCESS_TOKEN et WHATSAPP_PHONE_NUMBER_ID requis)."
+        )
+    template_name = template_name or WHATSAPP_TEMPLATE_TEST
+    language = language or WHATSAPP_TEMPLATE_LANG
+    params = list(params) or ["Test Lushi Foods"]
+    try:
+        message_id = provider.send_template(phone, template_name, language, params)
+    except (messaging.MessageProviderError, ValueError) as exc:
+        code = getattr(exc, "code", None)
+        suffix = f" (code {code})" if code else ""
+        click.echo(f"Echec de l'envoi WhatsApp{suffix} : {exc}")
+        raise click.ClickException("Test WhatsApp echoue.")
+    if message_id:
+        click.echo(f"Modele '{template_name}' envoye. Identifiant : {message_id}")
+    else:
+        click.echo(f"Modele '{template_name}' accepte (aucun identifiant retourne).")
 
 
 @app.cli.command("send-subscription-reminders")
