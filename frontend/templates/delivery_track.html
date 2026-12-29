@@ -9,7 +9,7 @@
         <h1>Lien de suivi invalide</h1>
         <p class="muted">Ce lien a expiré ou a été révoqué par le restaurant. Demandez un nouveau lien au propriétaire.</p>
     {% endif %}
-    <p><a class="btn" href="{{ url_for('index') }}">← Retour à l'accueil</a></p>
+    <p><a class="btn" href="{{ url_for('index') }}">Retour à l'accueil</a></p>
 {% else %}
     <h1>Suivi de livraison</h1>
     <p class="muted">{{ invoice_number }} · {{ restaurant.name }} ·
@@ -124,7 +124,7 @@
             if (err.code === 1) {
                 setState('denied');
                 status.hidden = true;
-                help.textContent = "Localisation refusée. Autorisez-la dans les réglages du navigateur (icône cadenas → Localisation), puis réessayez.";
+                help.textContent = "Localisation refusée. Autorisez-la dans les réglages du navigateur (icône cadenas, rubrique Localisation), puis réessayez.";
                 btn.hidden = false;
                 btn.textContent = 'Réessayer';
                 stopBtn.hidden = true;

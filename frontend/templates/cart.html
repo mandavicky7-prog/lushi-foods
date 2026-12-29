@@ -2,7 +2,7 @@
 {% block title %}Panier — {{ restaurant.name }}{% endblock %}
 {% block content %}
     {% set is_owner = current_user and current_user.id == restaurant.owner_id %}
-    <p class="muted"><a href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">← Retour à {{ restaurant.name }}</a></p>
+    <p class="muted"><a href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}">Retour à {{ restaurant.name }}</a></p>
 
     <div class="store-toolbar">
         <div>

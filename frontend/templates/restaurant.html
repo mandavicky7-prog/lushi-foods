@@ -85,7 +85,7 @@
             {% if restaurant.owner_name %}<p class="hero-meta">Chef : {{ restaurant.owner_name }}</p>{% endif %}
             <p class="hero-desc">Commandez vos plats préférés, payez en CDF ou en USD et suivez votre livraison en direct.</p>
             <div class="hero-actions">
-                <a class="hero-cta" href="#menu">Commander <span aria-hidden="true">→</span></a>
+                <a class="hero-cta" href="#menu">Commander</a>
                 <a class="hero-link" href="{{ url_for('restaurant_map', restaurant_id=restaurant.id) }}">
                     <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
                     Voir la carte <span class="sr-only">Marquer sur la map</span>
@@ -111,7 +111,7 @@
             <a class="btn primary" href="{{ url_for('add_menu_item', restaurant_id=restaurant.id) }}">+ Ajouter un plat</a>
             <a class="btn" href="{{ url_for('restaurant_images', restaurant_id=restaurant.id) }}">Plats</a>
             <a class="btn" href="{{ url_for('edit_restaurant', restaurant_id=restaurant.id) }}">Modifier le restaurant</a>
-            <a class="btn ghost" href="{{ url_for('owner_dashboard') }}">← Mon espace</a>
+            <a class="btn ghost" href="{{ url_for('owner_dashboard') }}">Mon espace</a>
             <span class="muted">Aperçu propriétaire : la commande est réservée aux clients.</span>
         </p>
     {% endif %}
@@ -143,7 +143,7 @@
                 {% endif %}
             </p>
         </div>
-        <a class="see-all" href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}#menu">Tout voir <span aria-hidden="true">→</span></a>
+        <a class="see-all" href="{{ url_for('restaurant', restaurant_id=restaurant.id) }}#menu">Tout voir</a>
     </div>
 
     {% if items %}

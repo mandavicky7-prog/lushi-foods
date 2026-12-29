@@ -8,9 +8,9 @@
         <p class="admin-muted admin-small">Vue mensuelle côté serveur : échéances, jours de retard (grâce) et blocages prévus.</p>
     </div>
     <nav class="admin-month-nav" aria-label="Navigation par mois">
-        <a class="admin-btn" href="{{ url_for('admin_calendar', month=prev_month) }}">← Mois précédent</a>
+        <a class="admin-btn" href="{{ url_for('admin_calendar', month=prev_month) }}">Mois précédent</a>
         <strong>{{ month_label }}</strong>
-        <a class="admin-btn" href="{{ url_for('admin_calendar', month=next_month) }}">Mois suivant →</a>
+        <a class="admin-btn" href="{{ url_for('admin_calendar', month=next_month) }}">Mois suivant</a>
         <a class="admin-btn" href="{{ url_for('admin_calendar') }}">Aujourd'hui</a>
     </nav>
 </div>

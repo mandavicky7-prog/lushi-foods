@@ -34,7 +34,7 @@
             <div class="prem-hero-actions fx-reveal" style="--i:4">
                 <a class="prem-btn" href="#restaurants">Explorer les restaurants</a>
                 {% if current_user and current_user.role == ROLE_OWNER %}
-                    <a class="prem-link" href="{{ url_for('create_restaurant') }}">Ajouter mon restaurant <span aria-hidden="true">→</span></a>
+                    <a class="prem-link" href="{{ url_for('create_restaurant') }}">Ajouter mon restaurant</a>
                 {% elif not current_user %}
                     <a class="prem-link" href="{{ url_for('register') }}">Créer un compte propriétaire</a>
                 {% endif %}

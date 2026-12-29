@@ -113,7 +113,7 @@
                                 {% if p.provider_status %}<br><span class="admin-muted">Statut Airtel : {{ p.provider_status }}</span>{% endif %}
                                 {% if p.note %}<br><span class="admin-muted">{{ p.note }}</span>{% endif %}
                             </td>
-                            <td>{{ p.paid_at }}{% if p.period_end %}<br><span class="admin-muted admin-small">Période : {{ p.period_start }} → {{ p.period_end }}</span>{% endif %}</td>
+                            <td>{{ p.paid_at }}{% if p.period_end %}<br><span class="admin-muted admin-small">Période : du {{ p.period_start }} au {{ p.period_end }}</span>{% endif %}</td>
                             <td>
                                 <span class="admin-badge state-{{ 'active' if p.status == 'confirmed' else ('blocked' if p.status == 'rejected' else 'payment_pending') }}">{{ PAYMENT_STATUS_LABELS.get(p.status, p.status) }}</span>
                                 <br><span class="admin-muted admin-small">{{ 'par ' ~ (p.recorded_by or '—') }}</span>
