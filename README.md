@@ -659,3 +659,13 @@ l'API Airtel réelle.
   (aucun réseau dans les tests) ; la livraison réelle dépend d'un compte Meta
   WhatsApp Business, d'un numéro expéditeur, d'un jeton valide et de modèles
   Utility approuvés (voir `docs/whatsapp_templates.md`).
+
+## Notifications (Web Push + WhatsApp Cloud API)
+
+- **WhatsApp Cloud API (Meta)** : envoi via modèles Utility (pas de texte libre hors fenêtre). Configuration par variables d'environnement (WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_BUSINESS_ACCOUNT_ID, WHATSAPP_TEMPLATE_*, WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET). Aucun secret en base/log.
+- **Consentement** : opt-in propriétaire obligatoire avant tout WhatsApp automatique ; lien livreur envoyé seulement avec consentement explicite du livreur.
+- **Web Push (PWA)** : VAPID (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT). Génération : lask generate-vapid-keys. Le push fonctionne uniquement en HTTPS (ou localhost). Le service worker /sw.js a la portée /, n'est pas mis en cache et ne met en cache aucune page privée.
+- **File d'envoi** : 
+otification_deliveries (idempotence commande/canal/type). Le worker traite la file : lask notifications-worker --once ou --loop. Sur Vercel (serverless) le worker ne peut pas tourner en continu : utiliser un service d'arrière-plan / cron externe.
+- **Webhook Meta** : GET/POST /webhooks/whatsapp (vérification + signature X-Hub-Signature-256, idempotent). Configurer l'URL publique HTTPS dans l'app Meta.
+- **Limites** : quota mensuel WhatsApp par formule (admin). Les rappels d'abonnement ne consomment pas le quota. Le coût affiché est une estimation (messages livrés × tarif utility).
