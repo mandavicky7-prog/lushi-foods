@@ -2713,3 +2713,130 @@ def test_notifications_worker_once_commande(client, monkeypatch):
     assert result.exit_code == 0
     assert "Notifications trait" in result.output
     assert len(provider.calls) == 1
+
+
+def _push_sub_payload(endpoint="https://push.example.test/sub/1"):
+    return {
+        "subscription": {
+            "endpoint": endpoint,
+            "keys": {"p256dh": "p256dh-test-key", "auth": "auth-test-key"},
+        }
+    }
+
+
+def _csrf(client):
+    with client.session_transaction() as sess:
+        tok = sess.get("_csrf_token") or "jeton-de-test"
+        sess["_csrf_token"] = tok
+    return tok
+
+
+def test_push_routes_owner_only_and_csrf(client):
+    register(client, "owner", "owner-push-csrf@test.com")
+    payload = _push_sub_payload()
+    # CSRF manquant
+    r = client.post("/owner/push/subscribe", json=payload)
+    assert r.status_code in (302, 400)
+    # Client refusé
+    cust = lushi.app.test_client()
+    register(cust, "client", "client-push2@test.com")
+    r = cust.post("/owner/push/subscribe", json=payload,
+                  headers={"X-CSRFToken": _csrf(cust)})
+    assert r.status_code == 302  # redirigé (rôle non owner)
+
+
+def test_push_subscribe_list_unsubscribe_and_max_5(client):
+    register(client, "owner", "owner-push-max@test.com")
+    token = _csrf(client)
+    for i in range(6):
+        r = client.post("/owner/push/subscribe", json=_push_sub_payload(f"https://push.example.test/max/{i}"),
+                        headers={"X-CSRFToken": token})
+        assert r.status_code == 200
+    listed = client.get("/owner/push/subscriptions")
+    data = listed.get_json()
+    assert len(data["items"]) == 5
+    endpoints = {it["endpoint"] for it in data["items"]}
+    assert "https://push.example.test/max/0" not in endpoints
+    # Retrait
+    first = data["items"][0]
+    r = client.post("/owner/push/unsubscribe", json={"id": first["id"]},
+                    headers={"X-CSRFToken": token})
+    assert r.status_code == 200
+    listed2 = client.get("/owner/push/subscriptions").get_json()
+    assert len(listed2["items"]) == 4
+
+
+def test_push_test_rate_limit_and_no_personal_data(client, monkeypatch):
+    register(client, "owner", "owner-push-test@test.com")
+    token = _csrf(client)
+    client.post("/owner/push/subscribe", json=_push_sub_payload("https://push.example.test/test/1"),
+                headers={"X-CSRFToken": token})
+    sent = []
+
+    def fake_send(sub, payload):
+        sent.append(payload)
+        return True, False, None, None
+
+    monkeypatch.setattr(lushi, "send_web_push", fake_send)
+    monkeypatch.setattr(lushi, "push_configured", lambda: True)
+    # 3 tests autorisés puis rate limit
+    for _ in range(3):
+        r = client.post("/owner/push/test", json={}, headers={"X-CSRFToken": token})
+        assert r.status_code == 200
+    r = client.post("/owner/push/test", json={}, headers={"X-CSRFToken": token})
+    assert r.status_code == 429
+    assert sent
+    body = str(sent[0]).lower()
+    assert "nom client" not in body
+    assert "adresse" not in body
+    assert "telephone" not in body
+
+
+def test_push_delivery_disables_on_410(client, monkeypatch):
+    register(client, "owner", "owner-410@test.com")
+    create_restaurant(client, name="R410")
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        owner_id = db.execute("SELECT id FROM users WHERE email='owner-410@test.com'").fetchone()["id"]
+        resto_id = db.execute("SELECT id FROM restaurants WHERE owner_id=?", (owner_id,)).fetchone()["id"]
+        db.execute("UPDATE users SET whatsapp_opt_in = 0 WHERE id=?", (owner_id,))
+        db.execute(
+            """INSERT INTO push_subscriptions
+                   (user_id, endpoint, p256dh, auth, label, created_at, active, failure_count)
+               VALUES (?, ?, ?, ?, ?, ?, 1, 0)""",
+            (owner_id, "https://push.example.test/gone", "p", "a", "Tel", lushi.now_iso()),
+        )
+        db.execute("""INSERT INTO menu_items (restaurant_id,name,description,category,price_cents,price_currency,price_amount,image_filename,created_at)
+                      VALUES (?,?,?,?,?,?,?,?,?)""",
+                   (resto_id, "Plat", "d", "Plats", 1000, "USD", 10.0, None, lushi.now_iso()))
+        db.execute("""INSERT INTO orders (restaurant_id,customer_user_id,customer_name,customer_phone,delivery_address,currency,total_cents,total_amount,created_at)
+                      VALUES (?,?,?,?,?,?,?,?,?)""",
+                   (resto_id, None, "Client", "+243000", "Rue", "USD", 1000, 10.0, lushi.now_iso()))
+        order = db.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 1").fetchone()
+        resto = db.execute("SELECT * FROM restaurants WHERE id=?", (resto_id,)).fetchone()
+        lushi.schedule_order_notifications(db, order, resto)
+        db.commit()
+
+    monkeypatch.setattr(lushi, "push_configured", lambda: True)
+    monkeypatch.setattr(lushi, "send_web_push", lambda sub, payload: (False, True, "gone", "Abonnement push expiré."))
+    monkeypatch.setattr(lushi, "get_message_provider", lambda: FakeWhatsAppProvider())
+
+    with lushi.app.app_context():
+        db = lushi.get_db()
+        lushi.process_due_deliveries(db)
+        delivery = db.execute(
+            "SELECT status FROM notification_deliveries WHERE channel='push' AND kind='new_order' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        sub = db.execute("SELECT active, failure_count FROM push_subscriptions WHERE endpoint='https://push.example.test/gone'").fetchone()
+    assert sub["active"] == 0
+    assert delivery["status"] == "failed"
+
+
+def test_sw_and_manifest_served(client):
+    sw = client.get("/sw.js")
+    assert sw.status_code == 200
+    assert b"showNotification" in sw.data
+    assert "no-cache" in (sw.headers.get("Cache-Control") or "").lower()
+    man = client.get("/manifest.webmanifest")
+    assert man.status_code == 200
+    assert b"Lushi Foods" in man.data

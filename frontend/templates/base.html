@@ -4,6 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#ff6a00">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="{{ url_for('web_manifest') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icon-192.png') }}">
     <title>{% block title %}Lushi Foods{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -97,12 +101,14 @@
         <div class="appbar-actions">
             {% if not (current_user and current_user.role == ROLE_ADMIN) %}
             <a class="icon-btn" aria-label="Commandes"
+               id="ownerBell"
+               data-owner-bell="{% if current_user and current_user.role == ROLE_OWNER %}1{% else %}0{% endif %}"
                href="{% if current_user %}{{ url_for('owner_dashboard') if current_user.role == ROLE_OWNER else url_for('my_orders') }}{% else %}{{ url_for('login') }}{% endif %}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M18 8a6 6 0 10-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
                     <path d="M10.3 21a2 2 0 003.4 0"/>
                 </svg>
-                {% if notifications_count %}<span class="icon-badge">{{ notifications_count }}</span>{% endif %}
+                <span class="icon-badge" id="ownerBellBadge" {% if not notifications_count %}style="display:none"{% endif %}>{{ notifications_count or 0 }}</span>
             </a>
             <a class="icon-btn" aria-label="Panier"
                href="{% if cart_count and cart_restaurant_id %}{{ url_for('cart', restaurant_id=cart_restaurant_id) }}{% else %}{{ url_for('restaurants') }}{% endif %}">
@@ -251,6 +257,75 @@
         });
         window.addEventListener('pageshow', syncMenu);
         syncMenu();
+    })();
+    </script>
+    <script>
+    (function () {
+        var bell = document.getElementById('ownerBell');
+        if (!bell || bell.dataset.ownerBell !== '1') return;
+        var badge = document.getElementById('ownerBellBadge');
+        var last = parseInt((badge && badge.textContent) || '0', 10) || 0;
+        var audioReady = false;
+        var ctx = null;
+
+        function unlockAudio() {
+            audioReady = true;
+            try {
+                var AC = window.AudioContext || window.webkitAudioContext;
+                if (AC) {
+                    ctx = ctx || new AC();
+                    if (ctx.state === 'suspended') { ctx.resume().catch(function () {}); }
+                }
+            } catch (e) {}
+            window.removeEventListener('pointerdown', unlockAudio, true);
+            window.removeEventListener('keydown', unlockAudio, true);
+        }
+        window.addEventListener('pointerdown', unlockAudio, true);
+        window.addEventListener('keydown', unlockAudio, true);
+
+        function beep() {
+            if (!audioReady) return;
+            try {
+                var AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return;
+                ctx = ctx || new AC();
+                var o = ctx.createOscillator();
+                var g = ctx.createGain();
+                o.type = 'sine';
+                o.frequency.value = 880;
+                g.gain.value = 0.04;
+                o.connect(g); g.connect(ctx.destination);
+                o.start();
+                setTimeout(function () { try { o.stop(); } catch (e) {} }, 160);
+            } catch (e) {}
+        }
+
+        function setCount(n) {
+            n = parseInt(n, 10) || 0;
+            if (badge) {
+                badge.textContent = String(n);
+                badge.style.display = n > 0 ? '' : 'none';
+            }
+            if (n > last) { beep(); }
+            last = n;
+        }
+
+        function poll() {
+            try {
+                fetch('{{ url_for("owner_notifications_status") }}', {
+                    credentials: 'same-origin',
+                    headers: {'Accept': 'application/json'}
+                }).then(function (r) {
+                    if (!r.ok) return null;
+                    return r.json();
+                }).then(function (data) {
+                    if (data && typeof data.unseen !== 'undefined') setCount(data.unseen);
+                }).catch(function () {});
+            } catch (e) {}
+        }
+
+        setTimeout(poll, 3000);
+        setInterval(poll, 45000);
     })();
     </script>
     {% block scripts %}{% endblock %}

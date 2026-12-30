@@ -491,6 +491,11 @@ WHATSAPP_TEMPLATE_TEST = os.environ.get(
 WHATSAPP_VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "")
 WHATSAPP_APP_SECRET = os.environ.get("WHATSAPP_APP_SECRET", "")
 
+# Web Push (VAPID) - notifications navigateur sans service tiers.
+VAPID_PUBLIC_KEY = (os.environ.get("VAPID_PUBLIC_KEY", "") or "").strip()
+VAPID_PRIVATE_KEY = (os.environ.get("VAPID_PRIVATE_KEY", "") or "").strip()
+VAPID_SUBJECT = (os.environ.get("VAPID_SUBJECT", "") or "mailto:admin@lushifoods.com").strip()
+
 
 def whatsapp_configured():
     """Vrai si le fournisseur WhatsApp Cloud API est configure."""
@@ -5028,9 +5033,138 @@ def _deliver_whatsapp_delivery(db, row):
     }
 
 
+def push_configured():
+    return bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT)
+
+
+def _vapid_private_key():
+    """Charge la clé privée VAPID (PEM ou base64url brute)."""
+    raw = VAPID_PRIVATE_KEY
+    if not raw:
+        return None
+    if "BEGIN" in raw:
+        return raw
+    # py_vapid accepte une clé base64url brute via Vapid.from_string
+    try:
+        from py_vapid import Vapid
+        return Vapid.from_string(raw)
+    except Exception:
+        return raw
+
+
+def _push_claims():
+    return {"sub": VAPID_SUBJECT}
+
+
+def build_order_push_payload(order, restaurant):
+    """Contenu push minimal (aucune donnée personnelle client)."""
+    keys = order.keys() if hasattr(order, "keys") else ()
+    total_amount = order["total_amount"] if "total_amount" in keys else None
+    if total_amount is None:
+        total_amount = order["total_cents"]
+    total = fmt_amount(total_amount, order_currency(order))
+    resto_name = messaging.clean_template_param(restaurant["name"], max_length=60)
+    return {
+        "title": "Nouvelle commande",
+        "body": f"Nouvelle commande · {resto_name} · {total}",
+        "tag": f"order-{order['id']}",
+        "url": f"/orders/{order['id']}/invoice",
+        "order_id": order["id"],
+    }
+
+
+def _push_subscription_info(row):
+    return {
+        "endpoint": row["endpoint"],
+        "keys": {"p256dh": row["p256dh"], "auth": row["auth"]},
+    }
+
+
+def send_web_push(subscription_row, payload):
+    """Envoie un push. Retourne (ok, should_disable, error_code, error_message)."""
+    if not push_configured():
+        return False, False, "not_configured", "Notifications push non configurées."
+    endpoint = subscription_row["endpoint"] or ""
+    if not endpoint.lower().startswith("https://"):
+        return False, True, "invalid_endpoint", "Endpoint push invalide."
+    try:
+        from pywebpush import webpush, WebPushException
+    except Exception:
+        return False, False, "push_unavailable", "Module Web Push indisponible."
+    try:
+        webpush(
+            subscription_info=_push_subscription_info(subscription_row),
+            data=json.dumps(payload, ensure_ascii=False),
+            vapid_private_key=_vapid_private_key(),
+            vapid_claims=_push_claims(),
+            timeout=10,
+        )
+        return True, False, None, None
+    except WebPushException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status in (404, 410):
+            return False, True, "gone", "Abonnement push expiré."
+        return False, False, f"http_{status}" if status else "push_error", "Échec d'envoi push."
+    except Exception:
+        return False, False, "push_error", "Échec d'envoi push."
+
+
 def _deliver_push_delivery(db, row):
-    """Envoi Web Push (branche a l'etape E : aucun appareil actif en attendant)."""
-    return {"status": "skipped", "skip_reason": "no_push_device"}
+    """Envoie le Web Push de nouvelle commande aux appareils actifs du propriétaire."""
+    if row["kind"] != "new_order" or not row["order_id"]:
+        return {"status": "skipped", "skip_reason": "unsupported"}
+    order = db.execute("SELECT * FROM orders WHERE id = ?", (row["order_id"],)).fetchone()
+    if order is None:
+        return {"status": "failed", "error_code": "order_missing", "error_message": "Commande introuvable."}
+    restaurant = db.execute(
+        "SELECT * FROM restaurants WHERE id = ?", (order["restaurant_id"],)
+    ).fetchone()
+    if restaurant is None:
+        return {"status": "failed", "error_code": "restaurant_missing", "error_message": "Restaurant introuvable."}
+    subs = active_push_subscriptions(db, row["owner_id"])
+    if not subs:
+        return {"status": "skipped", "skip_reason": "no_push_device"}
+    if not push_configured():
+        return {"status": "skipped", "skip_reason": "push_not_configured"}
+    payload = build_order_push_payload(order, restaurant)
+    any_sent = False
+    last_error = None
+    last_code = None
+    now = now_iso()
+    for sub in subs:
+        ok, should_disable, code, message = send_web_push(sub, payload)
+        if ok:
+            any_sent = True
+            db.execute(
+                """UPDATE push_subscriptions
+                   SET last_success_at = ?, failure_count = 0, active = 1
+                   WHERE id = ?""",
+                (now, sub["id"]),
+            )
+        elif should_disable:
+            db.execute(
+                "UPDATE push_subscriptions SET active = 0, failure_count = failure_count + 1 WHERE id = ?",
+                (sub["id"],),
+            )
+        else:
+            last_error = message
+            last_code = code
+            # Retry limité : on désactive après 5 échecs non-410.
+            db.execute(
+                """UPDATE push_subscriptions
+                   SET failure_count = failure_count + 1,
+                       active = CASE WHEN failure_count + 1 >= 5 THEN 0 ELSE active END
+                   WHERE id = ?""",
+                (sub["id"],),
+            )
+    db.commit()
+    if any_sent:
+        return {"status": "sent"}
+    return {
+        "status": "failed",
+        "error_code": last_code or "push_error",
+        "error_message": last_error or "Aucun appareil push n'a pu être notifié.",
+    }
 
 
 def _deliver_claimed(db, row):
@@ -6946,6 +7080,30 @@ def whatsapp_test_cli(phone, template_name, language, params):
         click.echo(f"Modele '{template_name}' accepte (aucun identifiant retourne).")
 
 
+@app.cli.command("generate-vapid-keys")
+def generate_vapid_keys_cli():
+    """Génère une paire de clés VAPID pour le Web Push (à copier dans .env)."""
+    try:
+        from py_vapid import Vapid
+        from cryptography.hazmat.primitives import serialization
+    except Exception as exc:
+        raise click.ClickException(f"pywebpush/cryptography requis : {exc}")
+    vapid = Vapid()
+    vapid.generate_keys()
+    private = vapid.private_pem().decode("utf-8").strip()
+    public = vapid.public_key.public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    import base64 as _b64
+    public_b64 = _b64.urlsafe_b64encode(public).decode("utf-8").rstrip("=")
+    click.echo("VAPID_PUBLIC_KEY=" + public_b64)
+    click.echo("VAPID_PRIVATE_KEY=" + private.replace("\n", "\\n"))
+    click.echo("VAPID_SUBJECT=mailto:admin@lushifoods.com")
+    click.echo("")
+    click.echo("Copiez ces valeurs dans .env (ne les commitez jamais).")
+
+
 @app.cli.command("notifications-worker")
 @click.option("--once", is_flag=True, help="Traite les envois dus puis quitte.")
 @click.option("--loop", is_flag=True, help="Boucle en continu (Ctrl+C pour arrêter).")
@@ -7040,6 +7198,223 @@ def send_subscription_reminders_cli():
 
 
 # --- Routes : proprietaire --------------------------------------------------
+# --- Web Push / PWA ---------------------------------------------------------
+
+def _push_label(user_agent):
+    ua = (user_agent or "").lower()
+    if "iphone" in ua or "ipad" in ua:
+        return "iPhone/iPad"
+    if "android" in ua:
+        return "Android"
+    if "edg/" in ua:
+        return "Edge"
+    if "chrome/" in ua:
+        return "Chrome"
+    if "firefox/" in ua:
+        return "Firefox"
+    if "safari/" in ua:
+        return "Safari"
+    return "Appareil"
+
+
+def _owner_push_subscriptions(db, owner_id):
+    return db.execute(
+        """SELECT id, endpoint, label, created_at, last_success_at, failure_count, active
+           FROM push_subscriptions
+           WHERE user_id = ? AND active = 1
+           ORDER BY created_at DESC, id DESC""",
+        (owner_id,),
+    ).fetchall()
+
+
+_push_test_hits = {}
+
+
+def _push_test_rate_limited(owner_id, limit=3, window_seconds=3600):
+    now = time.time()
+    bucket = [t for t in _push_test_hits.get(owner_id, []) if now - t < window_seconds]
+    if len(bucket) >= limit:
+        _push_test_hits[owner_id] = bucket
+        return True
+    bucket.append(now)
+    _push_test_hits[owner_id] = bucket
+    return False
+
+
+@app.route("/sw.js")
+def service_worker():
+    response = app.send_static_file("sw.js")
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Content-Type"] = "application/javascript; charset=utf-8"
+    return response
+
+
+@app.route("/manifest.webmanifest")
+def web_manifest():
+    response = app.send_static_file("manifest.webmanifest")
+    response.headers["Content-Type"] = "application/manifest+json; charset=utf-8"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.route("/owner/push/subscriptions", methods=["GET"])
+@role_required(ROLE_OWNER)
+def owner_push_list():
+    db = get_db()
+    rows = _owner_push_subscriptions(db, current_user()["id"])
+    return jsonify({
+        "items": [dict(r) for r in rows],
+        "push_configured": push_configured(),
+        "vapid_public_key": VAPID_PUBLIC_KEY,
+    })
+
+
+@app.route("/owner/push/subscribe", methods=["POST"])
+@role_required(ROLE_OWNER)
+def owner_push_subscribe():
+    db = get_db()
+    payload = request.get_json(silent=True) or {}
+    sub = payload.get("subscription") or {}
+    endpoint = (sub.get("endpoint") or "").strip()
+    keys = sub.get("keys") or {}
+    p256dh = (keys.get("p256dh") or "").strip()
+    auth = (keys.get("auth") or "").strip()
+    if not endpoint.lower().startswith("https://") or not p256dh or not auth:
+        return jsonify({"ok": False, "error": "Abonnement push invalide."}), 400
+    owner_id = current_user()["id"]
+    label = _push_label(request.headers.get("User-Agent", ""))[:40]
+    now = now_iso()
+    existing = db.execute(
+        "SELECT id, user_id FROM push_subscriptions WHERE endpoint = ?",
+        (endpoint,),
+    ).fetchone()
+    if existing and existing["user_id"] != owner_id:
+        return jsonify({"ok": False, "error": "Cet abonnement appartient à un autre compte."}), 403
+    if existing:
+        db.execute(
+            """UPDATE push_subscriptions
+               SET user_id=?, p256dh=?, auth=?, label=?, active=1, failure_count=0
+               WHERE id=?""",
+            (owner_id, p256dh, auth, label, existing["id"]),
+        )
+    else:
+        db.execute(
+            """INSERT INTO push_subscriptions
+                   (user_id, endpoint, p256dh, auth, label, created_at, active, failure_count)
+               VALUES (?, ?, ?, ?, ?, ?, 1, 0)""",
+            (owner_id, endpoint, p256dh, auth, label, now),
+        )
+    # Max 5 appareils actifs par propriétaire : remplacer le plus ancien.
+    rows = db.execute(
+        """SELECT id FROM push_subscriptions
+           WHERE user_id = ? AND active = 1
+           ORDER BY created_at DESC, id DESC""",
+        (owner_id,),
+    ).fetchall()
+    for old in rows[5:]:
+        db.execute("UPDATE push_subscriptions SET active = 0 WHERE id = ?", (old["id"],))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/owner/push/unsubscribe", methods=["POST"])
+@role_required(ROLE_OWNER)
+def owner_push_unsubscribe():
+    db = get_db()
+    payload = request.get_json(silent=True) or {}
+    endpoint = (payload.get("endpoint") or "").strip()
+    sub_id = payload.get("id")
+    owner_id = current_user()["id"]
+    if sub_id:
+        row = db.execute(
+            "SELECT id, user_id FROM push_subscriptions WHERE id = ?", (sub_id,)
+        ).fetchone()
+    elif endpoint:
+        row = db.execute(
+            "SELECT id, user_id FROM push_subscriptions WHERE endpoint = ?", (endpoint,)
+        ).fetchone()
+    else:
+        return jsonify({"ok": False, "error": "Abonnement manquant."}), 400
+    if row is None or row["user_id"] != owner_id:
+        return jsonify({"ok": False, "error": "Abonnement introuvable."}), 404
+    db.execute("UPDATE push_subscriptions SET active = 0 WHERE id = ?", (row["id"],))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/owner/push/test", methods=["POST"])
+@role_required(ROLE_OWNER)
+def owner_push_test():
+    db = get_db()
+    owner_id = current_user()["id"]
+    if _push_test_rate_limited(owner_id):
+        return jsonify({"ok": False, "error": "Trop de tests. Réessayez plus tard."}), 429
+    subs = active_push_subscriptions(db, owner_id)
+    if not subs:
+        return jsonify({"ok": False, "error": "Aucun appareil actif."}), 400
+    if not push_configured():
+        return jsonify({"ok": False, "error": "Web Push non configuré (clés VAPID manquantes)."}), 400
+    payload = {
+        "title": "Test Lushi Foods",
+        "body": "Les notifications de commande sont actives sur cet appareil.",
+        "tag": "lushi-test",
+        "url": "/owner",
+    }
+    any_sent = False
+    for sub in subs:
+        ok, should_disable, code, message = send_web_push(sub, payload)
+        now = now_iso()
+        if ok:
+            any_sent = True
+            db.execute(
+                "UPDATE push_subscriptions SET last_success_at=?, failure_count=0, active=1 WHERE id=?",
+                (now, sub["id"]),
+            )
+        elif should_disable:
+            db.execute("UPDATE push_subscriptions SET active=0, failure_count=failure_count+1 WHERE id=?", (sub["id"],))
+        else:
+            db.execute(
+                """UPDATE push_subscriptions
+                   SET failure_count=failure_count+1,
+                       active=CASE WHEN failure_count+1 >= 5 THEN 0 ELSE active END
+                   WHERE id=?""",
+                (sub["id"],),
+            )
+    db.commit()
+    if not any_sent:
+        return jsonify({"ok": False, "error": "Aucun appareil n'a reçu le test."}), 400
+    return jsonify({"ok": True})
+
+
+@app.route("/owner/orders/<int:order_id>/ack", methods=["POST"])
+@role_required(ROLE_OWNER)
+def owner_ack_order(order_id):
+    db = get_db()
+    ok = acknowledge_order(db, order_id, owner_id=current_user()["id"])
+    if not ok:
+        return jsonify({"ok": False, "error": "Commande introuvable."}), 404
+    if request.is_json or request.headers.get("X-Requested-With") == "fetch":
+        return jsonify({"ok": True})
+    return redirect(url_for("owner_dashboard"))
+
+
+@app.route("/owner/notifications/status", methods=["GET"])
+@role_required(ROLE_OWNER)
+def owner_notifications_status():
+    db = get_db()
+    owner_id = current_user()["id"]
+    row = db.execute(
+        """SELECT COUNT(*) AS n
+           FROM notifications n
+           JOIN orders o ON o.id = n.order_id
+           JOIN restaurants r ON r.id = o.restaurant_id
+           WHERE r.owner_id = ? AND n.read_at IS NULL""",
+        (owner_id,),
+    ).fetchone()
+    return jsonify({"unseen": int(row["n"] or 0)})
+
+
 @app.route("/owner")
 @role_required(ROLE_OWNER)
 def owner_dashboard():
@@ -7102,6 +7477,7 @@ def owner_dashboard():
     pending_plan = None
     if sub and sub["pending_plan_code"]:
         pending_plan = get_plan(sub["pending_plan_code"], db)
+    push_devices = _owner_push_subscriptions(db, uid)
     return render_template(
         "owner_dashboard.html",
         restaurants=restaurants,
@@ -7123,6 +7499,9 @@ def owner_dashboard():
         restaurant_count=restaurant_count,
         limit_reached=limit_reached,
         pending_plan=pending_plan,
+        push_devices=push_devices,
+        push_configured=push_configured(),
+        vapid_public_key=VAPID_PUBLIC_KEY,
     )
 
 

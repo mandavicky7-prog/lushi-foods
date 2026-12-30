@@ -185,6 +185,11 @@
                                     <button class="btn" type="submit">Suivi livreur</button>
                                 </form>
                                 {% if o.delivery_token %}<span class="action-note">lien actif</span>{% endif %}
+                                <form method="post" action="{{ url_for('mark_notifications_read') }}" class="inline-form">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="order_id" value="{{ o.id }}">
+                                    <button class="btn ghost small" type="submit">Vu</button>
+                                </form>
                                 <a class="prem-link small" href="{{ url_for('invoice', order_id=o.id) }}">Facture</a>
                                 <a class="prem-link small" href="{{ url_for('invoice_download_pdf', order_id=o.id) }}">PDF</a>
                             </div>
@@ -208,9 +213,53 @@
                     </div>
                 </header>
                 <p class="muted">
-                    Recevez une alerte à chaque nouvelle commande. Les notifications push sont
-                    gratuites ; WhatsApp est optionnel et soumis à votre accord.
+                    Recevez une alerte a chaque nouvelle commande. Les notifications push sont
+                    gratuites ; WhatsApp est optionnel et soumis a votre accord.
                 </p>
+
+                <div class="notif-block" id="pushBlock"
+                     data-vapid="{{ vapid_public_key }}"
+                     data-push-configured="{{ '1' if push_configured else '0' }}"
+                     data-sw="{{ url_for('service_worker') }}"
+                     data-subscribe-url="{{ url_for('owner_push_subscribe') }}"
+                     data-unsubscribe-url="{{ url_for('owner_push_unsubscribe') }}"
+                     data-test-url="{{ url_for('owner_push_test') }}"
+                     data-csrf="{{ csrf_token() }}">
+                    <p><strong>Notifications sur cet appareil</strong></p>
+                    <p class="muted field-hint" id="pushStatus">
+                        {% if not push_configured %}
+                            Push non configure sur le serveur (cles VAPID manquantes).
+                        {% elif push_devices %}
+                            {{ push_devices|length }} appareil(s) actif(s).
+                        {% else %}
+                            Aucun appareil active.
+                        {% endif %}
+                    </p>
+                    <div class="actions compact-actions">
+                        <button class="btn" type="button" id="pushEnableBtn">Activer les notifications sur cet appareil</button>
+                        <button class="btn ghost" type="button" id="pushDisableBtn">Retirer cet appareil</button>
+                        <button class="btn ghost" type="button" id="pushTestBtn">Envoyer un test</button>
+                    </div>
+                    <p class="muted field-hint" id="pushHelp">
+                        Android : acceptez la permission quand le navigateur la demande. iPhone/iPad : installez d'abord l'application sur l'ecran d'accueil (Partager &gt; Sur l'ecran d'accueil), puis activez les notifications.
+                    </p>
+                    <div id="pushUnsupported" class="muted field-hint" style="display:none;">
+                        Cet appareil/navigateur ne supporte pas les notifications push.
+                    </div>
+                    <div class="device-list" id="pushDeviceList">
+                        {% if push_devices %}
+                            <p class="muted field-hint"><strong>Appareils actifs</strong></p>
+                            <ul class="muted field-hint">
+                                {% for d in push_devices %}
+                                    <li>{{ d.label or 'Appareil' }} <small>({{ (d.created_at or '')[:16] }})</small></li>
+                                {% endfor %}
+                            </ul>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <hr class="divider">
+
                 <form method="post" action="{{ url_for('update_whatsapp_consent') }}" class="panel-form">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <label class="admin-check">
@@ -221,7 +270,7 @@
                     <button class="btn" type="submit">Enregistrer mon choix WhatsApp</button>
                 </form>
                 <p class="muted field-hint">
-                    Aucun message WhatsApp n'est envoyé sans cette case. Vous pouvez la décocher à tout moment.
+                    Aucun message WhatsApp n'est envoye sans cette case. Vous pouvez la decocher a tout moment.
                 </p>
             </section>
 
@@ -351,4 +400,123 @@
         </aside>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var block = document.getElementById('pushBlock');
+  if (!block) return;
+  var statusEl = document.getElementById('pushStatus');
+  var unsupported = document.getElementById('pushUnsupported');
+  var enableBtn = document.getElementById('pushEnableBtn');
+  var disableBtn = document.getElementById('pushDisableBtn');
+  var testBtn = document.getElementById('pushTestBtn');
+  var csrf = block.dataset.csrf || '';
+  var vapid = block.dataset.vapid || '';
+  var swUrl = block.dataset.sw || '/sw.js';
+  var configured = block.dataset.pushConfigured === '1';
+
+  function setStatus(msg) { if (statusEl) statusEl.textContent = msg; }
+  function supported() {
+    return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+  }
+  function b64ToUint8Array(base64String) {
+    var padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    var raw = atob(base64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; ++i) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  async function postJson(url, body) {
+    var r = await fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'X-CSRFToken': csrf
+      },
+      body: JSON.stringify(body || {})
+    });
+    var data = {};
+    try { data = await r.json(); } catch (e) {}
+    if (!r.ok || data.ok === false) {
+      throw new Error((data && data.error) || 'Erreur lors de la requete.');
+    }
+    return data;
+  }
+  async function getReg() {
+    return navigator.serviceWorker.register(swUrl, { scope: '/' });
+  }
+
+  if (!supported()) {
+    if (unsupported) unsupported.style.display = '';
+    if (enableBtn) enableBtn.disabled = true;
+    if (disableBtn) disableBtn.disabled = true;
+    if (testBtn) testBtn.disabled = true;
+    return;
+  }
+  if (!configured || !vapid) {
+    setStatus('Push non configure sur le serveur (cles VAPID manquantes).');
+  }
+
+  if (enableBtn) enableBtn.addEventListener('click', async function () {
+    enableBtn.disabled = true;
+    try {
+      if (!configured || !vapid) throw new Error('Push non configure sur le serveur.');
+      var perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Permission refusee.');
+      var reg = await getReg();
+      var sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: b64ToUint8Array(vapid)
+        });
+      }
+      await postJson(block.dataset.subscribeUrl, { subscription: sub.toJSON() });
+      setStatus('Notifications activees sur cet appareil.');
+    } catch (e) {
+      setStatus(e.message || 'Impossible d activer les notifications.');
+    } finally {
+      enableBtn.disabled = false;
+    }
+  });
+
+  if (disableBtn) disableBtn.addEventListener('click', async function () {
+    disableBtn.disabled = true;
+    try {
+      var reg = await getReg();
+      var sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        var endpoint = sub.endpoint;
+        await sub.unsubscribe();
+        await postJson(block.dataset.unsubscribeUrl, { endpoint: endpoint });
+      }
+      setStatus('Notifications desactivees sur cet appareil.');
+    } catch (e) {
+      setStatus(e.message || 'Impossible de retirer cet appareil.');
+    } finally {
+      disableBtn.disabled = false;
+    }
+  });
+
+  if (testBtn) testBtn.addEventListener('click', async function () {
+    testBtn.disabled = true;
+    try {
+      await postJson(block.dataset.testUrl, {});
+      setStatus('Notification de test envoyee.');
+    } catch (e) {
+      setStatus(e.message || 'Echec du test.');
+    } finally {
+      testBtn.disabled = false;
+    }
+  });
+
+  // Enregistre le service worker (sans demander la permission).
+  getReg().catch(function () {});
+})();
+</script>
 {% endblock %}
