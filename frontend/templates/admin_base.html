@@ -22,6 +22,7 @@
             <a href="{{ url_for('admin_subscriptions') }}" class="{{ 'is-active' if request.endpoint == 'admin_subscriptions' else '' }}" {% if request.endpoint == 'admin_subscriptions' %}aria-current="page"{% endif %}>Abonnements</a>
             <a href="{{ url_for('admin_payments') }}" class="{{ 'is-active' if request.endpoint == 'admin_payments' else '' }}" {% if request.endpoint == 'admin_payments' %}aria-current="page"{% endif %}>Paiements</a>
             <a href="{{ url_for('admin_calendar') }}" class="{{ 'is-active' if request.endpoint == 'admin_calendar' else '' }}" {% if request.endpoint == 'admin_calendar' %}aria-current="page"{% endif %}>Calendrier</a>
+            <a href="{{ url_for('admin_whatsapp_messages') }}" class="{{ 'is-active' if request.endpoint == 'admin_whatsapp_messages' else '' }}" {% if request.endpoint == 'admin_whatsapp_messages' %}aria-current="page"{% endif %}>Messages WhatsApp</a>
             <a href="{{ url_for('admin_settings') }}" class="{{ 'is-active' if request.endpoint == 'admin_settings' else '' }}" {% if request.endpoint == 'admin_settings' %}aria-current="page"{% endif %}>Réglages</a>
         </nav>
         <div class="admin-user">

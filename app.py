@@ -2898,7 +2898,7 @@ def csrf_protect():
     """
     if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
         return None
-    if request.path.rstrip("/") == "/webhooks/airtel":
+    if request.path.rstrip("/") in ("/webhooks/airtel", "/webhooks/whatsapp"):
         return None
     if not app.config.get("CSRF_ENABLED", True):
         return None
@@ -6068,6 +6068,89 @@ def query_restaurants(q=""):
     return [row for row in rows if not restaurant_owner_blocked(row, db)]
 
 
+# --- Webhook WhatsApp Cloud API (Meta) -------------------------------------
+def _whatsapp_webhook_signature_ok(raw_body, header):
+    secret = (WHATSAPP_APP_SECRET or "").strip()
+    if not secret or not header:
+        return False
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(str(header), expected)
+
+
+@app.route("/webhooks/whatsapp", methods=["GET", "POST"])
+def whatsapp_webhook():
+    """Webhook Meta WhatsApp : verification (GET) + statuts (POST)."""
+    if request.method == "GET":
+        mode = request.args.get("hub.mode")
+        token = request.args.get("hub.verify_token")
+        challenge = request.args.get("hub.challenge", "")
+        expected = (WHATSAPP_VERIFY_TOKEN or "").strip()
+        if mode == "subscribe" and expected and token and hmac.compare_digest(str(token), expected):
+            return Response(challenge, status=200, mimetype="text/plain")
+        return ("Forbidden", 403)
+
+    # POST : signature obligatoire
+    raw = request.get_data(cache=True) or b""
+    if not (WHATSAPP_APP_SECRET or "").strip():
+        return ("Webhook WhatsApp non configure.", 403)
+    if not _whatsapp_webhook_signature_ok(raw, request.headers.get("X-Hub-Signature-256", "")):
+        return ("Signature invalide.", 403)
+
+    payload = request.get_json(silent=True) or {}
+    db = get_db()
+    now = now_iso()
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+            for status in value.get("statuses", []):
+                msg_id = (status.get("id") or "").strip()
+                st = (status.get("status") or "").strip().lower()
+                if not msg_id or not st:
+                    continue
+                mapped = {
+                    "sent": "sent",
+                    "delivered": "delivered",
+                    "read": "read",
+                    "failed": "failed",
+                }.get(st)
+                if not mapped:
+                    continue
+                err_code = None
+                err_msg = None
+                errors = status.get("errors") or []
+                if errors:
+                    err0 = errors[0] or {}
+                    err_code = str(err0.get("code")) if err0.get("code") is not None else None
+                    err_msg = str(err0.get("title") or err0.get("message") or "")[:300] or None
+                rank = {"scheduled": 0, "sending": 1, "sent": 2, "delivered": 3, "read": 4, "failed": 5, "skipped": 0, "cancelled": 0}
+                row = db.execute(
+                    "SELECT * FROM notification_deliveries WHERE provider_message_id = ?",
+                    (msg_id,),
+                ).fetchone()
+                if row is not None:
+                    current_rank = rank.get(row["status"], 0)
+                    new_rank = rank.get(mapped, 0)
+                    if mapped == "failed" or new_rank >= current_rank:
+                        updates = {"status": mapped, "updated_at": now, "error_code": err_code, "error_message": err_msg}
+                        if mapped == "sent":
+                            updates["sent_at"] = now
+                        if mapped == "delivered":
+                            updates["delivered_at"] = now
+                        if mapped == "read":
+                            updates["read_at"] = now
+                            updates["acknowledged_at"] = now
+                        sets = ", ".join(f"{k} = ?" for k in updates)
+                        db.execute(f"UPDATE notification_deliveries SET {sets} WHERE id = ?", [*updates.values(), row["id"]])
+                if mapped == "failed":
+                    db.execute("UPDATE notifications SET status='failed', error_code=?, error_message=? WHERE provider_message_id = ?",
+                               (err_code, err_msg, msg_id))
+                elif mapped in ("sent", "delivered", "read"):
+                    db.execute("UPDATE notifications SET status=? WHERE provider_message_id = ? AND status NOT IN ('failed','cancelled')",
+                               (mapped, msg_id))
+    db.commit()
+    return ("", 200)
+
+
 @app.route("/")
 def index():
     q = request.args.get("q", "").strip()
@@ -6920,6 +7003,108 @@ def _parse_month(value, today):
         if 1 <= month <= 12 and 2000 <= year <= 2100:
             return date(year, month, 1)
     return today.replace(day=1)
+
+
+@app.route("/admin/whatsapp-messages")
+@admin_required
+def admin_whatsapp_messages():
+    """Stats WhatsApp/push (sans contenu, sans numéros, sans commandes/factures)."""
+    db = get_db()
+    settings = get_admin_settings(db)
+    rate = float(settings.get("whatsapp_utility_rate_usd") or 0.0046)
+    alert_percent = int(settings.get("whatsapp_cost_alert_percent") or 80)
+    month_start = _month_start_iso()
+
+    # Agrégats par propriétaire (notification_deliveries uniquement).
+    rows = db.execute(
+        """SELECT d.owner_id,
+                  u.email AS owner_email,
+                  COALESCE(u.name, '') AS owner_name,
+                  COALESCE(p.code, 'standard') AS plan_code,
+                  COALESCE(p.name, 'Standard') AS plan_name,
+                  COALESCE(p.price_cents, 0) AS plan_price_cents,
+                  SUM(CASE WHEN d.channel='whatsapp' AND d.kind!='subscription_reminder'
+                            AND d.status IN ('scheduled','sending','sent','delivered','read','failed') THEN 1 ELSE 0 END) AS wa_total,
+                  SUM(CASE WHEN d.channel='whatsapp' AND d.kind='new_order' THEN 1 ELSE 0 END) AS wa_new_order,
+                  SUM(CASE WHEN d.channel='whatsapp' AND d.kind='delivery_link' THEN 1 ELSE 0 END) AS wa_delivery_link,
+                  SUM(CASE WHEN d.channel='whatsapp' AND d.kind='subscription_reminder' THEN 1 ELSE 0 END) AS wa_reminder,
+                  SUM(CASE WHEN d.channel='whatsapp' AND d.status IN ('delivered','read') AND d.kind!='subscription_reminder' THEN 1 ELSE 0 END) AS wa_delivered,
+                  SUM(CASE WHEN d.channel='push' AND d.status='sent' THEN 1 ELSE 0 END) AS push_sent
+           FROM notification_deliveries d
+           JOIN users u ON u.id = d.owner_id
+           LEFT JOIN subscriptions s ON s.owner_id = d.owner_id
+           LEFT JOIN plans p ON p.code = s.plan_code
+           WHERE d.created_at >= ?
+           GROUP BY d.owner_id, u.email, u.name, p.code, p.name, p.price_cents
+           ORDER BY wa_total DESC, d.owner_id DESC""",
+        (month_start,),
+    ).fetchall()
+
+    items = []
+    total_wa = 0
+    total_delivered = 0
+    total_push = 0
+    total_estimated = 0.0
+    for r in rows:
+        wa_delivered = int(r["wa_delivered"] or 0)
+        est = round(wa_delivered * rate, 4)
+        plan_usd = (int(r["plan_price_cents"] or 0) / 100.0)
+        threshold = plan_usd * (alert_percent / 100.0)
+        over = bool(plan_usd > 0 and est > threshold)
+        item = dict(r)
+        item["wa_total"] = int(r["wa_total"] or 0)
+        item["wa_new_order"] = int(r["wa_new_order"] or 0)
+        item["wa_delivery_link"] = int(r["wa_delivery_link"] or 0)
+        item["wa_reminder"] = int(r["wa_reminder"] or 0)
+        item["wa_delivered"] = wa_delivered
+        item["push_sent"] = int(r["push_sent"] or 0)
+        item["estimated_usd"] = est
+        item["plan_usd"] = plan_usd
+        item["over_cost"] = over
+        items.append(item)
+        total_wa += item["wa_total"]
+        total_delivered += wa_delivered
+        total_push += item["push_sent"]
+        total_estimated += est
+
+    # cout moyen par formule (sur owners actifs ayant un abonnement)
+    plan_rows = db.execute(
+        """SELECT p.code, p.name, p.price_cents,
+                  COUNT(DISTINCT s.owner_id) AS owners
+           FROM plans p
+           LEFT JOIN subscriptions s ON s.plan_code = p.code
+           GROUP BY p.code, p.name, p.price_cents
+           ORDER BY p.price_cents"""
+    ).fetchall()
+    plan_costs = []
+    for p in plan_rows:
+        delivered = 0
+        for it in items:
+            if it["plan_code"] == p["code"]:
+                delivered += it["wa_delivered"]
+        owners = int(p["owners"] or 0)
+        est = round(delivered * rate, 4)
+        plan_costs.append({
+            "name": p["name"],
+            "owners": owners,
+            "delivered": delivered,
+            "estimated_usd": est,
+            "avg_usd": round(est / owners, 4) if owners else 0.0,
+            "plan_usd": (int(p["price_cents"] or 0) / 100.0),
+        })
+
+    return _admin_render(
+        "admin_whatsapp_messages.html",
+        items=items,
+        plan_costs=plan_costs,
+        month_start=month_start[:7],
+        rate=rate,
+        alert_percent=alert_percent,
+        total_wa=total_wa,
+        total_delivered=total_delivered,
+        total_push=total_push,
+        total_estimated=round(total_estimated, 4),
+    )
 
 
 @app.route("/admin/calendar")

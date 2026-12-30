@@ -1,0 +1,80 @@
+{% extends "admin_base.html" %}
+{% block title %}Messages WhatsApp — Admin{% endblock %}
+{% block content %}
+<section class="admin-page-head">
+  <div>
+    <p class="admin-eyebrow">// Messages</p>
+    <h1>Messages WhatsApp</h1>
+    <p class="admin-muted">Compteurs par propriétaire (mois {{ month_start }}). Aucune donnée client, aucun numéro, aucun contenu de commande.</p>
+  </div>
+</section>
+
+<div class="admin-kpis">
+  <div class="admin-kpi"><span class="admin-kpi-label">Messages WhatsApp (mois)</span><strong class="admin-kpi-value">{{ total_wa }}</strong></div>
+  <div class="admin-kpi"><span class="admin-kpi-label">Livrés (facturables, estimation)</span><strong class="admin-kpi-value">{{ total_delivered }}</strong></div>
+  <div class="admin-kpi"><span class="admin-kpi-label">Push envoyés</span><strong class="admin-kpi-value">{{ total_push }}</strong></div>
+  <div class="admin-kpi"><span class="admin-kpi-label">Coût estimé (USD)</span><strong class="admin-kpi-value">{{ '%.4f'|format(total_estimated) }}</strong></div>
+</div>
+
+<section class="admin-panel">
+  <h2>Par propriétaire</h2>
+  <p class="admin-muted admin-small">Coût estimé = messages WhatsApp <strong>livrés</strong> × {{ rate }} USD (tarif utility, estimation à vérifier sur la grille officielle Meta). Seuil d'alerte : {{ alert_percent }}% du prix de l'abonnement.</p>
+  <div class="admin-table-wrap">
+    <table class="admin-table">
+      <thead>
+        <tr>
+          <th>Propriétaire</th>
+          <th>Formule</th>
+          <th>WhatsApp total</th>
+          <th>Nouvelles commandes</th>
+          <th>Liens livreur</th>
+          <th>Rappels abonnement</th>
+          <th>Livrés</th>
+          <th>Push envoyés</th>
+          <th>Coût estimé</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for it in items %}
+        <tr class="{{ 'is-warning' if it.over_cost else '' }}">
+          <td>{{ it.owner_name or it.owner_email }}</td>
+          <td>{{ it.plan_name }} ({{ '%.2f'|format(it.plan_usd) }} USD)</td>
+          <td>{{ it.wa_total }}</td>
+          <td>{{ it.wa_new_order }}</td>
+          <td>{{ it.wa_delivery_link }}</td>
+          <td>{{ it.wa_reminder }}</td>
+          <td>{{ it.wa_delivered }}</td>
+          <td>{{ it.push_sent }}</td>
+          <td>
+            {{ '%.4f'|format(it.estimated_usd) }} USD
+            {% if it.over_cost %}<span class="admin-badge admin-badge-danger">au-dessus du seuil</span>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="admin-muted">Aucune livraison enregistrée ce mois.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="admin-panel">
+  <h2>Coût moyen par formule</h2>
+  <div class="admin-table-wrap">
+    <table class="admin-table">
+      <thead><tr><th>Formule</th><th>Abonnés</th><th>Livrés (mois)</th><th>Coût estimé</th><th>Coût moyen / abonné</th></tr></thead>
+      <tbody>
+        {% for p in plan_costs %}
+        <tr>
+          <td>{{ p.name }} ({{ '%.2f'|format(p.plan_usd) }} USD)</td>
+          <td>{{ p.owners }}</td>
+          <td>{{ p.delivered }}</td>
+          <td>{{ '%.4f'|format(p.estimated_usd) }} USD</td>
+          <td>{{ '%.4f'|format(p.avg_usd) }} USD</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
