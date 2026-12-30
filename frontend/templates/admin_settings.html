@@ -22,6 +22,9 @@
                     <input type="text" name="price_{{ p.code }}" inputmode="decimal"
                            value="{{ plan_price_usd(p) }}" required>
                 </label>
+                <label class="admin-field">Quota WhatsApp / mois ({{ p.name }})
+                    <input type="number" min="0" name="quota_{{ p.code }}" value="{{ p.whatsapp_monthly_quota if p.whatsapp_monthly_quota is not none else '' }}" placeholder="Illimite si vide">
+                </label>
             {% endfor %}
         </div>
         <p class="admin-muted admin-small">
@@ -47,6 +50,14 @@
                 <input type="number" name="escalation_delay_minutes" min="0" max="1440"
                        value="{{ settings.escalation_delay_minutes }}" required>
                 <span class="admin-small admin-muted">Après un Web Push sans « Vu », le WhatsApp est envoyé après ce délai (0 = immédiat).</span>
+            </label>
+            <label class="admin-field">Tarif WhatsApp utility (USD, estimation)
+                <input type="text" name="whatsapp_utility_rate_usd" inputmode="decimal"
+                       value="{{ settings.whatsapp_utility_rate_usd }}" required>
+            </label>
+            <label class="admin-field">Alerte coût WhatsApp (% de l'abonnement)
+                <input type="number" name="whatsapp_cost_alert_percent" min="1" max="500"
+                       value="{{ settings.whatsapp_cost_alert_percent }}" required>
             </label>
         </div>
     </section>

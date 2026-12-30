@@ -639,14 +639,15 @@ CREATE TABLE IF NOT EXISTS users (
 -- Formules d'abonnement. Les limites sont optionnelles (NULL = illimite) :
 -- aucune limite n'est inventee par defaut.
 CREATE TABLE IF NOT EXISTS plans (
-    code            TEXT PRIMARY KEY,
-    name            TEXT NOT NULL,
-    price_cents     INTEGER NOT NULL,
-    max_restaurants INTEGER,
-    max_items       INTEGER,
-    active          INTEGER NOT NULL DEFAULT 1,
-    created_at      TEXT NOT NULL,
-    updated_at      TEXT NOT NULL
+    code                  TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    price_cents           INTEGER NOT NULL,
+    max_restaurants       INTEGER,
+    max_items             INTEGER,
+    whatsapp_monthly_quota INTEGER,
+    active                INTEGER NOT NULL DEFAULT 1,
+    created_at            TEXT NOT NULL,
+    updated_at            TEXT NOT NULL
 );
 
 -- Un abonnement par proprietaire (owner_id unique).
@@ -675,6 +676,8 @@ CREATE TABLE IF NOT EXISTS admin_settings (
     payment_expiry_minutes     INTEGER NOT NULL DEFAULT 30,
     payment_max_attempts_per_hour INTEGER NOT NULL DEFAULT 5,
     escalation_delay_minutes   INTEGER NOT NULL DEFAULT 3,
+    whatsapp_utility_rate_usd  REAL NOT NULL DEFAULT 0.0046,
+    whatsapp_cost_alert_percent INTEGER NOT NULL DEFAULT 80,
     updated_at                 TEXT
 );
 
@@ -1168,8 +1171,9 @@ def get_admin_settings(db=None, ensure=True):
                     payment_instructions, subscription_reminders_enabled,
                     airtel_money_number, payment_expiry_minutes,
                     payment_max_attempts_per_hour, escalation_delay_minutes,
+                    whatsapp_utility_rate_usd, whatsapp_cost_alert_percent,
                     updated_at)
-               VALUES (1, 1, 3, 7, '', 0, '', 30, 5, 3, ?)""",
+               VALUES (1, 1, 3, 7, '', 0, '', 30, 5, 3, 0.0046, 80, ?)""",
             (now_iso(),),
         )
         db.commit()
@@ -1186,6 +1190,8 @@ def get_admin_settings(db=None, ensure=True):
             "payment_expiry_minutes": 30,
             "payment_max_attempts_per_hour": 5,
             "escalation_delay_minutes": 3,
+            "whatsapp_utility_rate_usd": 0.0046,
+            "whatsapp_cost_alert_percent": 80,
             "updated_at": None,
         }
     data = dict(row)
@@ -1194,6 +1200,8 @@ def get_admin_settings(db=None, ensure=True):
     data.setdefault("payment_expiry_minutes", 30)
     data.setdefault("payment_max_attempts_per_hour", 5)
     data.setdefault("escalation_delay_minutes", 3)
+    data.setdefault("whatsapp_utility_rate_usd", 0.0046)
+    data.setdefault("whatsapp_cost_alert_percent", 80)
     return data
 
 
@@ -1208,6 +1216,7 @@ def update_admin_settings(db, values):
         "payment_expiry_minutes": (1, 1440),
         "payment_max_attempts_per_hour": (1, 100),
         "escalation_delay_minutes": (0, 1440),
+        "whatsapp_cost_alert_percent": (1, 500),
     }
     updates = {}
     for key, (low, high) in allowed_int.items():
@@ -1222,6 +1231,13 @@ def update_admin_settings(db, values):
         updates["payment_instructions"] = str(values["payment_instructions"] or "").strip()[:4000]
     if "airtel_money_number" in values:
         updates["airtel_money_number"] = str(values["airtel_money_number"] or "").strip()[:160]
+    if "whatsapp_utility_rate_usd" in values and str(values["whatsapp_utility_rate_usd"]).strip() != "":
+        try:
+            rate = float(str(values["whatsapp_utility_rate_usd"]).replace(",", "."))
+        except (TypeError, ValueError):
+            rate = None
+        if rate is not None and 0 <= rate <= 10:
+            updates["whatsapp_utility_rate_usd"] = rate
     if not updates:
         return current
     updates["updated_at"] = now_iso()
@@ -3326,6 +3342,19 @@ def _migrate_postgres_schema(db):
             "ALTER TABLE admin_settings ADD COLUMN escalation_delay_minutes "
             "INTEGER NOT NULL DEFAULT 3"
         )
+    if "whatsapp_utility_rate_usd" not in admin_columns:
+        db.execute(
+            "ALTER TABLE admin_settings ADD COLUMN whatsapp_utility_rate_usd "
+            "REAL NOT NULL DEFAULT 0.0046"
+        )
+    if "whatsapp_cost_alert_percent" not in admin_columns:
+        db.execute(
+            "ALTER TABLE admin_settings ADD COLUMN whatsapp_cost_alert_percent "
+            "INTEGER NOT NULL DEFAULT 80"
+        )
+    plan_columns = _table_columns(db, "plans")
+    if "whatsapp_monthly_quota" not in plan_columns:
+        db.execute("ALTER TABLE plans ADD COLUMN whatsapp_monthly_quota INTEGER")
 
 
 def _init_postgres_db():
@@ -3551,9 +3580,14 @@ def init_db():
         ("payment_expiry_minutes", "INTEGER NOT NULL DEFAULT 30"),
         ("payment_max_attempts_per_hour", "INTEGER NOT NULL DEFAULT 5"),
         ("escalation_delay_minutes", "INTEGER NOT NULL DEFAULT 3"),
+        ("whatsapp_utility_rate_usd", "REAL NOT NULL DEFAULT 0.0046"),
+        ("whatsapp_cost_alert_percent", "INTEGER NOT NULL DEFAULT 80"),
     ):
         if col_name not in admin_columns:
             db.execute(f"ALTER TABLE admin_settings ADD COLUMN {col_name} {col_ddl}")
+    plan_columns = _table_columns(db, "plans")
+    if "whatsapp_monthly_quota" not in plan_columns:
+        db.execute("ALTER TABLE plans ADD COLUMN whatsapp_monthly_quota INTEGER")
     # Index de la file d'envoi (idempotents, compatibles SQLite/PostgreSQL).
     for ddl in (
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_order_channel_kind "
@@ -4856,6 +4890,58 @@ def has_active_push_device(db, owner_id):
     return bool(active_push_subscriptions(db, owner_id))
 
 
+def _month_start_iso(now=None):
+    d = (now or now_utc()).date()
+    start = d.replace(day=1)
+    return start.strftime("%Y-%m-%d 00:00:00")
+
+
+def whatsapp_monthly_usage(db, owner_id, now=None):
+    """Nombre de livraisons WhatsApp du mois (hors rappels), quota consommé."""
+    start = _month_start_iso(now)
+    row = db.execute(
+        """SELECT COUNT(*) AS n FROM notification_deliveries
+           WHERE owner_id = ? AND channel = 'whatsapp'
+             AND kind != 'subscription_reminder'
+             AND status IN ('scheduled', 'sending', 'sent', 'delivered', 'read')
+             AND created_at >= ?""",
+        (owner_id, start),
+    ).fetchone()
+    return int(row["n"] or 0)
+
+
+def whatsapp_quota_for_owner(db, owner_id):
+    """Quota mensuel WhatsApp du propriétaire (None = illimité)."""
+    sub = db.execute(
+        "SELECT plan_code FROM subscriptions WHERE owner_id = ?",
+        (owner_id,),
+    ).fetchone()
+    if sub is None:
+        return None
+    plan = db.execute(
+        "SELECT whatsapp_monthly_quota FROM plans WHERE code = ?",
+        (sub["plan_code"],),
+    ).fetchone()
+    if plan is None:
+        return None
+    quota = plan["whatsapp_monthly_quota"]
+    if quota is None or str(quota).strip() == "":
+        return None
+    try:
+        quota = int(quota)
+    except (TypeError, ValueError):
+        return None
+    return quota if quota >= 0 else None
+
+
+def whatsapp_quota_reached(db, owner_id):
+    quota = whatsapp_quota_for_owner(db, owner_id)
+    if quota is None:
+        return False, None, whatsapp_monthly_usage(db, owner_id)
+    used = whatsapp_monthly_usage(db, owner_id)
+    return used >= quota, quota, used
+
+
 def schedule_order_notifications(db, order, restaurant):
     """Planifie les livraisons d'une nouvelle commande (idempotent).
 
@@ -4912,11 +4998,19 @@ def schedule_order_notifications(db, order, restaurant):
             skip_reason="provider_not_configured", scheduled_at=now,
         ))
     else:
-        scheduled_at = now_iso_after(delay) if push_active else now
-        rows.append(create_delivery(
-            db, owner_id=owner_id, kind="new_order", channel="whatsapp",
-            order_id=order_id, status="scheduled", scheduled_at=scheduled_at,
-        ))
+        quota_hit, _quota, _used = whatsapp_quota_reached(db, owner_id)
+        if quota_hit:
+            rows.append(create_delivery(
+                db, owner_id=owner_id, kind="new_order", channel="whatsapp",
+                order_id=order_id, status="skipped",
+                skip_reason="quota_reached", scheduled_at=now,
+            ))
+        else:
+            scheduled_at = now_iso_after(delay) if push_active else now
+            rows.append(create_delivery(
+                db, owner_id=owner_id, kind="new_order", channel="whatsapp",
+                order_id=order_id, status="scheduled", scheduled_at=scheduled_at,
+            ))
     return rows
 
 
@@ -7478,6 +7572,7 @@ def owner_dashboard():
     if sub and sub["pending_plan_code"]:
         pending_plan = get_plan(sub["pending_plan_code"], db)
     push_devices = _owner_push_subscriptions(db, uid)
+    wa_quota_hit, wa_quota, wa_used = whatsapp_quota_reached(db, uid)
     return render_template(
         "owner_dashboard.html",
         restaurants=restaurants,
@@ -7502,6 +7597,9 @@ def owner_dashboard():
         push_devices=push_devices,
         push_configured=push_configured(),
         vapid_public_key=VAPID_PUBLIC_KEY,
+        wa_quota_hit=wa_quota_hit,
+        wa_quota=wa_quota,
+        wa_used=wa_used,
     )
 
 
@@ -8933,20 +9031,30 @@ def send_delivery_link(order_id):
     db = get_db()
     db.execute("UPDATE orders SET courier_phone = ? WHERE id = ?", (phone, order_id))
     owner_id = details["restaurant"]["owner_id"]
+    quota_hit, _quota, _used = whatsapp_quota_reached(db, owner_id)
     row = create_delivery(
         db,
         owner_id=owner_id,
         kind="delivery_link",
         channel="whatsapp",
         order_id=order_id,
-        status="scheduled",
+        status="skipped" if quota_hit else "scheduled",
+        skip_reason="quota_reached" if quota_hit else None,
         scheduled_at=now_iso(),
         reset=True,
     )
     db.commit()
-    process_due_deliveries(db, limit=5, now=now_iso())
+    if not quota_hit:
+        process_due_deliveries(db, limit=5, now=now_iso())
 
     row = find_delivery(db, kind="delivery_link", channel="whatsapp", order_id=order_id)
+    if row is not None and row["status"] == "skipped" and row["skip_reason"] == "quota_reached":
+        flash(
+            "Quota WhatsApp mensuel atteint : message non envoyé. "
+            "Le push/in-app continue ; le bouton WhatsApp manuel reste disponible.",
+            "error",
+        )
+        return redirect(url_for("delivery_share", order_id=order_id))
     if row is None or row["status"] == "failed":
         code = row["error_code"] if row is not None else None
         error_text = (

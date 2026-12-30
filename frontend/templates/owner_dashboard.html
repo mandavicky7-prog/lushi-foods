@@ -216,6 +216,11 @@
                     Recevez une alerte a chaque nouvelle commande. Les notifications push sont
                     gratuites ; WhatsApp est optionnel et soumis a votre accord.
                 </p>
+                {% if wa_quota_hit %}
+                <div class="flash flash-error" role="status">
+                    Quota WhatsApp mensuel atteint ({{ wa_used }}/{{ wa_quota }}). Les messages WhatsApp automatiques sont en pause ce mois-ci ; les notifications push et in-app continuent. Les rappels d'abonnement ne sont pas concernés.
+                </div>
+                {% endif %}
 
                 <div class="notif-block" id="pushBlock"
                      data-vapid="{{ vapid_public_key }}"

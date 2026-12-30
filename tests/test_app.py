@@ -2840,3 +2840,4 @@ def test_sw_and_manifest_served(client):
     man = client.get("/manifest.webmanifest")
     assert man.status_code == 200
     assert b"Lushi Foods" in man.data
+
