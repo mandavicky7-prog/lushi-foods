@@ -287,6 +287,20 @@ PAYMENT_STATUS_LABELS_ALL = PAYMENT_STATUS_LABELS
 AIRTEL_MODE = (os.environ.get("AIRTEL_MODE", "manual") or "manual").strip().lower()
 if AIRTEL_MODE not in ("manual", "api"):
     AIRTEL_MODE = "manual"
+
+# --- SaaS Pay ---------------------------------------------------------------
+# Moyen de paiement manuel alternatif (entre la plateforme et les restaurants).
+# Pas d'API : le proprietaire paie via SaaS Pay puis declare la reference.
+SAASPAY_ENABLED = _env_flag("SAASPAY_ENABLED", default=True)
+SAASPAY_NUMBER = os.environ.get("SAASPAY_NUMBER", "").strip()
+SAASPAY_INSTRUCTIONS = (
+    os.environ.get("SAASPAY_INSTRUCTIONS", "").strip()
+    or "Payez votre abonnement via SaaS Pay, puis declarez la reference de transaction ci-dessous."
+)
+PROVIDER_LABELS = {
+    "airtel_money": "Airtel Money",
+    "saaspay": "SaaS Pay",
+}
 AIRTEL_ENV = (os.environ.get("AIRTEL_ENV", "sandbox") or "sandbox").strip().lower()
 if AIRTEL_ENV not in ("sandbox", "production"):
     AIRTEL_ENV = "sandbox"
@@ -4461,6 +4475,10 @@ def inject_globals():
         "SUBSCRIPTION_STATE_LABELS": SUBSCRIPTION_STATE_LABELS,
         "PAYMENT_MODES": PAYMENT_MODES,
         "AIRTEL_MODE_LABELS": AIRTEL_MODE_LABELS,
+        "PROVIDER_LABELS": PROVIDER_LABELS,
+        "SAASPAY_ENABLED": SAASPAY_ENABLED,
+        "SAASPAY_NUMBER": SAASPAY_NUMBER,
+        "SAASPAY_INSTRUCTIONS": SAASPAY_INSTRUCTIONS,
         "PAYMENT_STATUS_LABELS": PAYMENT_STATUS_LABELS,
         "fmt_usd_cents": fmt_usd_cents,
         "fmt_usd_cdf": fmt_usd_cdf,
@@ -5659,6 +5677,78 @@ def subscribe():
                 "success",
             )
             return redirect(url_for("subscribe", payment=result["payment_id"]))
+
+        if action == "declare_saaspay":
+            if not SAASPAY_ENABLED:
+                flash("SaaS Pay n'est pas disponible pour le moment.", "error")
+                return redirect(url_for("subscribe"))
+            plan_code = selected_plan_code(user, db)
+            plan = get_plan(plan_code, db)
+            if plan is None or not plan["active"]:
+                flash("Formule invalide.", "error")
+                return redirect(url_for("subscribe"))
+            payer_name = (request.form.get("payer_name") or "").strip()[:120]
+            payer_phone = (request.form.get("payer_phone") or "").strip()[:40]
+            txid = (request.form.get("saaspay_reference") or request.form.get("reference") or "").strip()[:120]
+            paid_at_text = (request.form.get("paid_at") or "").strip()
+            if not txid:
+                flash("Indiquez la référence de transaction SaaS Pay.", "error")
+                return redirect(url_for("subscribe", method="saaspay", plan_code=plan["code"]))
+            paid_date = _as_date(paid_at_text) if paid_at_text else local_today()
+            if paid_date is None:
+                flash("Date de paiement invalide.", "error")
+                return redirect(url_for("subscribe", method="saaspay", plan_code=plan["code"]))
+            if paid_date > local_today():
+                flash("La date de paiement ne peut pas être dans le futur.", "error")
+                return redirect(url_for("subscribe", method="saaspay", plan_code=plan["code"]))
+            if payment_rate_limit_reached(user, db):
+                flash("Trop de tentatives de paiement. Réessayez dans une heure.", "error")
+                return redirect(url_for("subscribe"))
+            if db.execute(
+                "SELECT 1 FROM subscription_payments WHERE provider_reference = ? LIMIT 1",
+                (txid,),
+            ).fetchone():
+                flash("Cette référence de transaction a déjà été utilisée.", "error")
+                return redirect(url_for("subscribe", method="saaspay", plan_code=plan["code"]))
+            existing_pending = active_pending_payment(user, db)
+            if existing_pending is not None:
+                flash("Un paiement est déjà en attente pour cet abonnement.", "error")
+                return redirect(url_for("subscribe", payment=existing_pending["id"]))
+            currency = get_airtel_currency()
+            amount_minor = expected_amount_minor(plan, currency)
+            note = "SaaS Pay"
+            if payer_name:
+                note += f" - {payer_name}"
+            if payer_phone:
+                note += f" ({payer_phone})"
+            try:
+                record_payment(
+                    owner=user,
+                    amount=_minor_to_amount_value(amount_minor, currency),
+                    currency=currency,
+                    mode="mobile_money",
+                    reference=txid,
+                    paid_at=paid_date.isoformat(),
+                    status="pending",
+                    recorded_by="owner",
+                    recorded_by_id=user["id"],
+                    provider="saaspay",
+                    provider_reference=txid,
+                    provider_status="pending_confirmation",
+                    msisdn=payer_phone or None,
+                    airtel_mode=None,
+                    requested_at=utcnow().isoformat(),
+                    note=note,
+                    plan=plan["code"],
+                    db=db,
+                )
+                db.commit()
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                db.rollback()
+                flash(str(exc), "error")
+                return redirect(url_for("subscribe", method="saaspay", plan_code=plan["code"]))
+            flash("Merci ! Votre paiement SaaS Pay est en attente de confirmation par l'administrateur.", "success")
+            return redirect(url_for("subscribe"))
 
         is_new_manual = action == "declare_manual" or (
             action == "declare_payment"

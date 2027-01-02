@@ -376,6 +376,39 @@
             </section>
         {% endif %}
 
+        {% if SAASPAY_ENABLED %}
+            <section class="prem-panel payment-step fx-reveal" style="margin-top:1rem" aria-labelledby="saaspay-title">
+                <header class="panel-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-mark">//</span> Autre moyen de paiement</p>
+                        <h2 id="saaspay-title">Payer avec SaaS Pay</h2>
+                    </div>
+                    <span class="mode-pill">SaaS Pay - manuel</span>
+                </header>
+                <p class="muted">Formule : <strong>{{ selected_plan.name if selected_plan else 'Standard' }}</strong> - Montant : <strong>{{ amount_display }}</strong></p>
+                {% if SAASPAY_NUMBER %}<p>Numero / compte SaaS Pay : <strong class="airtel-number">{{ SAASPAY_NUMBER }}</strong></p>{% endif %}
+                <p class="note">{{ SAASPAY_INSTRUCTIONS }}</p>
+                <form method="post" action="{{ url_for('subscribe') }}" class="payment-form" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="declare_saaspay">
+                    <label>Nom du payeur (optionnel)
+                        <input type="text" name="payer_name" maxlength="120" value="{{ current_user.name if current_user else '' }}" placeholder="Nom complet">
+                    </label>
+                    <label>Numero / compte utilise (optionnel)
+                        <input type="text" name="payer_phone" maxlength="40" value="{{ current_user.phone if current_user else '' }}" placeholder="Numero ou identifiant SaaS Pay">
+                    </label>
+                    <label>Reference de transaction SaaS Pay
+                        <input type="text" name="saaspay_reference" maxlength="120" required placeholder="Ex. reference / ID de transaction">
+                    </label>
+                    <label>Date du paiement
+                        <input type="date" name="paid_at" value="{{ today.isoformat() if today else '' }}" required>
+                    </label>
+                    <p class="field-hint muted">Montant a payer : <strong>{{ amount_display }}</strong>. Confirmation par l'administrateur Lushi Foods.</p>
+                    <button class="btn primary" type="submit">Declarer le paiement SaaS Pay</button>
+                </form>
+            </section>
+        {% endif %}
+
         {% if last_payments %}
             <section class="prem-panel fx-reveal" style="margin-top:1rem" aria-labelledby="historique-title">
                 <header class="panel-head">
@@ -390,7 +423,9 @@
                             <span>{{ p.paid_at }}</span>
                             <span>{{ '%.2f' | format(p.amount_minor / 100) ~ ' USD' if p.currency == 'USD' else (p.amount_minor | string) ~ ' CDF' }}</span>
                             <span class="muted">
-                                {% if p.airtel_mode %}
+                                {% if p.provider == 'saaspay' %}
+                                    SaaS Pay
+                                {% elif p.airtel_mode %}
                                     {{ AIRTEL_MODE_LABELS.get(p.airtel_mode, p.airtel_mode) }}
                                 {% else %}
                                     {{ PAYMENT_MODES.get(p.mode, p.mode) }}
